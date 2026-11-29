@@ -1,1 +1,69 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Community admin · Berrin</title><link rel="stylesheet" href="/admin/style.css"><style>main{display:block;max-width:1200px;margin:auto;padding:24px}section{margin:24px 0;padding:24px;background:white;border-radius:12px}form{display:grid;gap:12px;max-width:680px}label{display:grid;gap:5px}input,select,textarea{width:100%;max-width:100%;padding:10px}button{cursor:pointer}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:15px}.card{border:1px solid #ddd;padding:16px;border-radius:10px}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.muted{color:#555}</style><script type="module" src="/admin/community/app.js"></script></head><body><header><div><strong>BERRIN</strong><span>DWN Community</span></div><nav class="row"><a href="/admin/">Growth dashboard</a><a href="/community/">Member view</a></nav></header><main><h1>Community administration</h1><p>Payment activation requires manual Selfany verification. Only verified community accounts can receive premium access.</p><p id="status" role="status"></p><section><h2>Overview</h2><div id="overview" class="grid"></div></section><section><h2>Members and memberships</h2><label>Find member <input id="member-search" type="search" placeholder="Email or name"></label><div id="members" class="grid"></div><h3>Verify a payment</h3><form id="membership-form"><label>Verified member email <input name="email" type="email" required></label><label>Selfany payment reference <input name="paymentReference" required minlength="5"></label><label>Membership period <select name="periodMonths"><option value="1">Monthly (1 month)</option><option value="12">Annual (12 months)</option><option value="3">3 months</option><option value="6">6 months</option><option value="24">24 months</option></select></label><label>Activation date (optional) <input name="startsAt" type="datetime-local"></label><button type="submit">Activate verified premium</button></form></section><section><h2>Channels</h2><div id="channels" class="grid"></div><h3>Add channel</h3><form id="channel-form"><label>Slug <input name="slug" pattern="[a-z0-9-]{2,48}" required></label><label>Name <input name="name" required maxlength="60"></label><label>Description <input name="description" maxlength="250"></label><label>Tier <select name="tier"><option value="free">Free</option><option value="premium">Premium</option></select></label><button type="submit">Create channel</button></form></section><section><h2>Reports and moderation</h2><div id="reports"></div></section><section><h2>Resources, events and announcements</h2><div id="content"></div><form id="content-form"><label>Kind <select name="kind"><option value="resource">Resource</option><option value="event">Event</option><option value="announcement">Announcement</option></select></label><label>Title <input name="title" required maxlength="120"></label><label>Body <textarea name="body" required maxlength="4000" rows="4"></textarea></label><label>Link (optional) <input name="url" type="url"></label><label>Channel (optional) <select name="channelId" id="content-channel"><option value="">All members</option></select></label><label>Start time (optional) <input name="startsAt" type="datetime-local"></label><label><input name="publish" type="checkbox"> Publish now</label><button type="submit">Save content</button></form></section><section><h2>Audit log</h2><div id="audit"></div></section></main></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="robots" content="noindex,nofollow"><meta name="theme-color" content="#0E3328">
+  <title>Community admin · Dr. Hauwa</title>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+  <link rel="stylesheet" href="/admin/style.css">
+  <script type="module" src="/admin/community/app.js"></script>
+  <script type="module" src="/admin/shell.js"></script>
+</head>
+<body>
+  <main class="shell">
+    <aside class="sidebar" id="sidebar" aria-label="Admin sections">
+      <a class="brand" href="/admin/"><img src="/dr-hauwa-480.webp" alt="" width="36" height="36"><span><strong>Dr. Hauwa</strong><small>Admin</small></span></a>
+      <p class="nav-label">Workspace</p>
+      <a href="/admin/">Overview and CRM</a>
+      <p class="nav-label">Community</p>
+      <a href="#community-overview">Community overview</a><a href="#members-section">Members and admins</a><a href="#verify">Verify a payment</a>
+      <a href="#channels-section">Channels</a><a href="#reports-section">Reports</a><a href="#content-section">Announcements</a><a href="#audit-section">Audit log</a>
+      <a href="/community/">Open community ↗</a>
+      <a class="nav-foot" href="/">View website ↗</a>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <button class="menu" type="button" data-menu aria-controls="sidebar" aria-expanded="false">Menu</button>
+        <div class="topbar-title"><h1>Community</h1><p class="muted">Members, admins, channels and moderation for the DWN community.</p></div>
+        <a class="button secondary" href="/community/">Open community</a>
+      </header>
+      <div class="content">
+        <p id="status" role="status"></p>
+        <div id="community-overview"><div id="overview" class="grid metrics-grid"></div></div>
+
+        <section id="members-section"><header class="panel-head"><div><h2>Members and admins</h2><p>Make someone an admin to let them read and answer private messages in the Admins tab and see every channel.</p></div></header>
+          <label class="search-wide">Find a member <input id="member-search" type="search" placeholder="Email or name"></label>
+          <div id="members" class="grid"></div></section>
+
+        <section id="verify"><header class="panel-head"><div><h2>Verify a payment</h2><p>Check the payment in Selfany first. Then enter the member’s community email and the Selfany reference to open the members-only channels.</p></div></header>
+          <form id="membership-form" class="stack">
+            <div class="form-grid"><label>Member email <input name="email" type="email" required></label><label>Selfany payment reference <input name="paymentReference" required minlength="5"></label>
+            <label>Period <select name="periodMonths"><option value="1">Monthly (1 month)</option><option value="12">Annual (12 months)</option><option value="3">3 months</option><option value="6">6 months</option><option value="24">24 months</option></select></label>
+            <label>Start date (optional) <input name="startsAt" type="datetime-local"></label></div>
+            <div><button type="submit">Open members-only access</button></div>
+          </form></section>
+
+        <section id="channels-section"><header class="panel-head"><div><h2>Channels</h2><p>Free channels are open to everyone who signs in. Premium channels are for DWN members and admins.</p></div></header>
+          <div id="channels" class="grid"></div>
+          <h3>Add a channel</h3>
+          <form id="channel-form" class="stack"><div class="form-grid"><label>Short name (URL) <input name="slug" pattern="[a-z0-9-]{2,48}" required placeholder="job-search"></label><label>Name <input name="name" required maxlength="60"></label><label>Access <select name="tier"><option value="free">Free</option><option value="premium">DWN members</option></select></label><label class="wide">Description <input name="description" maxlength="250"></label></div>
+            <div><button type="submit" class="secondary">Create channel</button></div></form></section>
+
+        <section id="reports-section"><header class="panel-head"><div><h2>Reports</h2><p>Messages members flagged. Hide a message to remove it from the community.</p></div></header>
+          <div id="reports"></div></section>
+
+        <section id="content-section"><header class="panel-head"><div><h2>Announcements, events and resources</h2><p>Published items appear for members in the community.</p></div></header>
+          <div id="content" class="grid"></div>
+          <h3>New item</h3>
+          <form id="content-form" class="stack"><div class="form-grid"><label>Type <select name="kind"><option value="announcement">Announcement</option><option value="event">Event</option><option value="resource">Resource</option></select></label><label>Title <input name="title" required maxlength="120"></label><label class="wide">Text <textarea name="body" required maxlength="4000" rows="3"></textarea></label><label>Link (optional) <input name="url" type="url" placeholder="https://"></label><label>Channel (optional) <select name="channelId" id="content-channel"><option value="">All members</option></select></label><label>Start time (optional) <input name="startsAt" type="datetime-local"></label></div>
+            <label class="check"><input name="publish" type="checkbox"> Publish now</label>
+            <div><button type="submit">Save</button></div></form></section>
+
+        <section id="audit-section"><header class="panel-head"><div><h2>Audit log</h2><p>Every admin action, for accountability.</p></div></header><div id="audit"></div></section>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

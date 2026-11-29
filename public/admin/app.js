@@ -6,6 +6,11 @@ let consultations = [];
 let selectedConsultation;
 let contacts = [];
 let selectedContact;
+// Display helpers: readable dates, labels and status pills. Data stays unchanged.
+const shortDate = value => { if (!value) return '—'; const d = new Date(value); return Number.isFinite(d.getTime()) ? d.toLocaleDateString(undefined, { day:'numeric', month:'short', year:'numeric' }) : esc(value); };
+const label = value => esc(String(value || '—').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase()));
+const pill = (value, kind) => `<span class="pill ${kind || esc(String(value || '').toLowerCase().replace(/[^a-z_]/g, ''))}">${label(value)}</span>`;
+const emptyRow = (cols, text) => `<tr class="empty-row"><td colspan="${cols}">${text}</td></tr>`;
 async function getJson(path, options) {
   const response = await fetch(path, { credentials: 'same-origin', ...options });
   const data = await response.json().catch(() => ({}));
@@ -19,8 +24,8 @@ async function loadOverview() {
     ['Consultation enquiries', data.consultations],
   ];
   for (const row of data.confirmedConsultationRevenue) metrics.push([`Confirmed consultation revenue (${row.currency}, minor units)`, row.amount_minor]);
-  $('metrics').innerHTML = metrics.map(([label,value]) => `<div class="metric"><strong>${esc(value)}</strong><span>${esc(label)}</span></div>`).join('');
-  $('integrations').innerHTML = Object.entries(data.integrations).map(([name,status]) => `<p><strong>${esc(name)}</strong>: ${esc(status)}</p>`).join('');
+  $('metrics').innerHTML = metrics.map(([name,value]) => `<div class="metric"><span>${esc(name)}</span><strong>${esc(value)}</strong></div>`).join('');
+  $('integrations').innerHTML = Object.entries(data.integrations).map(([name,status]) => `<div class="integration"><strong>${label(name)}</strong>${pill(status, /^(on|on_demand|connected|enabled|active|external_links_only)$/.test(String(status)) ? 'ok' : 'off')}</div>`).join('');
   aiAvailable = data.integrations.ai === 'on_demand';
   $('ai-suggest').disabled = !aiAvailable;
   $('ai-status').textContent = aiAvailable ? 'On-demand draft; a person must review it.' : 'AI binding not connected. Use the rule-based segment and activity history.';
@@ -32,7 +37,7 @@ async function loadContacts() {
     stage: $('contact-stage-filter').value });
   const data = await getJson(`/api/admin/contacts?${params}`);
   contacts = data.contacts;
-  $('contacts').innerHTML = contacts.map(row => `<tr><td>${esc(row.email)}</td><td>${esc(row.first_name)}</td><td>${esc(row.first_source)}</td><td>${esc(row.last_interest || '—')}</td><td>${esc(row.segment || '—')}</td><td>${esc(row.score ?? '—')}</td><td>${esc(row.stage || 'new')}</td><td>${esc(row.owner_email || '—')}</td><td>${row.marketing_consent ? 'Yes' : 'No'}</td><td>${esc(row.created_at)}</td><td><button type="button" data-contact-id="${esc(row.id)}">View</button></td></tr>`).join('');
+  $('contacts').innerHTML = contacts.map(row => `<tr><td><div class="person"><span class="initial">${esc((row.first_name || row.email || '?')[0].toUpperCase())}</span><span><strong>${esc(row.first_name || '—')}</strong><small>${esc(row.email)}</small></span></div></td><td>${label(row.first_source)}</td><td>${esc(row.last_interest || '—')}</td><td>${label(row.segment)}</td><td class="num"><span class="score" style="--s:${Number(row.score) || 0}">${esc(row.score ?? '—')}</span></td><td>${pill(row.stage || 'new')}</td><td>${esc(row.owner_email || '—')}</td><td>${pill(row.marketing_consent ? 'Yes' : 'No', row.marketing_consent ? 'ok' : 'off')}</td><td class="date">${shortDate(row.created_at)}</td><td><button type="button" class="secondary" data-contact-id="${esc(row.id)}">Open</button></td></tr>`).join('') || emptyRow(10, 'No contacts match these filters.');
 }
 async function loadContactDetail(id) {
   const data = await getJson(`/api/admin/contacts/${encodeURIComponent(id)}`);
@@ -53,28 +58,28 @@ async function loadContactDetail(id) {
 }
 async function loadTasks() {
   const data = await getJson('/api/admin/tasks');
-  $('tasks-list').innerHTML = data.tasks.map(row => `<tr><td>${esc(row.email)}</td><td>${esc(row.title)}</td><td>${esc(row.due_at || '—')}</td><td>${esc(row.status)}</td><td>${row.status === 'open' ? `<button type="button" data-task-id="${esc(row.id)}">Mark done</button>` : ''}</td></tr>`).join('');
+  $('tasks-list').innerHTML = data.tasks.map(row => `<tr><td>${esc(row.email)}</td><td>${esc(row.title)}</td><td class="date">${shortDate(row.due_at)}</td><td>${pill(row.status)}</td><td>${row.status === 'open' ? `<button type="button" class="secondary" data-task-id="${esc(row.id)}">Mark done</button>` : ''}</td></tr>`).join('') || emptyRow(5, 'No follow-up tasks. New consultation and guide enquiries create them here.');
 }
 async function loadFunnel() {
   const data = await getJson('/api/admin/funnel');
   $('funnel-summary').textContent = data.note;
   $('popup-metrics').textContent = `${data.popup.impressions} measured impressions · ${data.popup.submissions} measured submissions · ${data.popup.conversionRate === null ? 'Rate unavailable' : (data.popup.conversionRate * 100).toFixed(1) + '% measured submission rate'}`;
-  $('funnel-outbound').innerHTML = data.outboundClicks.map(row => `<tr><td>${esc(row.offer_id)}</td><td>${esc(row.placement)}</td><td>${esc(row.path)}</td><td>${esc(row.clicks)}</td></tr>`).join('');
-  $('funnel-leads').innerHTML = data.leadSubmissions.map(row => `<p>${esc(row.source)}: ${esc(row.submissions)}</p>`).join('') || '<p>No website leads in this window.</p>';
+  $('funnel-outbound').innerHTML = data.outboundClicks.map(row => `<tr><td>${label(row.offer_id)}</td><td>${label(row.placement)}</td><td><code>${esc(row.path)}</code></td><td class="num">${esc(row.clicks)}</td></tr>`).join('');
+  $('funnel-leads').innerHTML = data.leadSubmissions.map(row => `<div class="bar-row"><span>${label(row.source)}</span><b>${esc(row.submissions)}</b></div>`).join('') || '<p>No website leads in this window.</p>';
 }
 async function loadLogs() {
   const data = await getJson('/api/admin/logs');
-  $('audit-list').innerHTML = data.audit.map(row => `<tr><td>${esc(row.created_at)}</td><td>${esc(row.actor)}</td><td>${esc(row.action)}</td><td>${esc(row.target_type)}: ${esc(row.target_id)}</td></tr>`).join('');
+  $('audit-list').innerHTML = data.audit.map(row => `<tr><td class="date">${shortDate(row.created_at)}</td><td>${esc(row.actor)}</td><td>${esc(row.action)}</td><td>${esc(row.target_type)}: ${esc(row.target_id)}</td></tr>`).join('');
   $('automation-list').textContent = data.automation.length ? `${data.automation.length} recorded operations.` : 'No automation runs recorded.';
 }
 async function loadConsultations() {
   const data = await getJson('/api/admin/consultations');
   consultations = data.consultations;
-  $('consultations').innerHTML = consultations.map(row => `<tr><td>${esc(row.email)}</td><td>${esc(row.stage)}</td><td>${esc(row.created_at)}</td><td><button type="button" data-consultation-id="${esc(row.id)}">Manage</button></td></tr>`).join('');
+  $('consultations').innerHTML = consultations.map(row => `<tr><td>${esc(row.email)}</td><td>${pill(row.stage)}</td><td class="date">${shortDate(row.created_at)}</td><td><button type="button" class="secondary" data-consultation-id="${esc(row.id)}">Manage</button></td></tr>`).join('') || emptyRow(4, 'No consultation enquiries yet.');
 }
 async function loadReferrals() {
   const data = await getJson('/api/admin/referrals');
-  $('referrals-list').innerHTML = data.referrals.map(row => `<tr><td>${esc(row.code)}</td><td>${esc(row.owner_email)}</td><td>${esc(row.leads)}</td></tr>`).join('');
+  $('referrals-list').innerHTML = data.referrals.map(row => `<tr><td><code>${esc(row.code)}</code></td><td>${esc(row.owner_email)}</td><td class="num">${esc(row.leads)}</td></tr>`).join('') || emptyRow(3, 'No referral links yet.');
 }
 async function loadTestimonials() {
   const data = await getJson('/api/admin/testimonials');
