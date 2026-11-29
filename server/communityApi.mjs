@@ -108,7 +108,7 @@ async function messagesGet(db,user,slug,url) {
   const before = url.searchParams.get('before');
   if (before && !/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(before)) return fail('Invalid cursor.');
   const rows = (await db.prepare(`SELECT m.id,m.author_id,m.parent_id,m.body,m.created_at,m.edited_at,
-    u.display_name AS author_name,
+    u.display_name AS author_name,u.avatar AS author_avatar,u.bio AS author_bio,
     (SELECT COUNT(*) FROM community_messages replies WHERE replies.parent_id=m.id AND replies.status='visible') AS replies
     FROM community_messages m JOIN community_users u ON u.id=m.author_id
     WHERE m.channel_id=? AND m.status='visible' AND m.parent_id ${parent ? '= ?' : 'IS NULL'}
@@ -133,7 +133,9 @@ async function messagesPost(request,db,user,slug) {
   if (!await rateLimit(db,`community:post:${user.id}`,20,300)) return fail('Please slow down.',429);
   const body = await bodyJson(request,8192);
   const text = String(body.body || '').trim();
-  if (!text || text.length > 4000 || /[\u0000-\u0008\u000b\u000e-\u001f]/.test(text)) return fail('Write a message of 1 to 4,000 characters.');
+  const hasFiles = Array.isArray(body.attachmentIds) && body.attachmentIds.length > 0;
+  // A message may be only a photo or PDF; otherwise it needs text.
+  if ((!text && !hasFiles) || text.length > 4000 || /[\u0000-\u0008\u000b\u000e-\u001f]/.test(text)) return fail('Write a message of 1 to 4,000 characters.');
   if (!validClientId(body.clientId)) return fail('Invalid submission ID.');
   const parent = body.parentId ? await messageAccess(db,body.parentId,user.id) : null;
   if (body.parentId && (!parent || parent.channel_id !== channel.id || parent.parent_id)) return fail('Invalid thread.',403);
@@ -238,7 +240,7 @@ async function search(db,user,url) {
   if (q.length < 2) return result({results:[]});
   if (!await rateLimit(db,`community:search:${user.id}`,30,60)) return fail('Please slow down.',429);
   const premium = await hasPremium(db,user.id);
-  const rows = (await db.prepare(`SELECT m.id,m.body,m.created_at,c.slug,c.name AS channel_name,u.display_name AS author_name
+  const rows = (await db.prepare(`SELECT m.id,m.body,m.created_at,c.slug,c.name AS channel_name,u.display_name AS author_name,u.avatar AS author_avatar
     FROM community_messages m JOIN community_channels c ON c.id=m.channel_id
     JOIN community_users u ON u.id=m.author_id
     WHERE m.status='visible' AND c.is_archived=0 AND (?=1 OR c.tier='free')
@@ -274,15 +276,18 @@ export async function handleCommunity(context, path) {
     const user = await currentUser(request,env.DB);
     if (!user || !user.verified_at) return fail('Sign in to continue.',401);
     if (method==='GET' && parts.join('/')==='me') return result({user:{id:user.id,email:user.email,displayName:user.display_name,
-      bio:user.bio,interests:JSON.parse(user.interests_json||'[]')},premium:await hasPremium(env.DB,user.id)});
+      bio:user.bio,interests:JSON.parse(user.interests_json||'[]'),avatar:user.avatar||'',onboarded:!!user.onboarded_at},premium:await hasPremium(env.DB,user.id)});
     if (method==='PATCH' && parts.join('/')==='me') {
       if (!originAllowed(request)) return forbidden();
       const body=await bodyJson(request);
       const name=cleanName(body.displayName);
       const bio=limited(body.bio,240);
       const interests=Array.isArray(body.interests)?body.interests.filter(v=>typeof v==='string' && v.length<=40).slice(0,5):[];
-      await env.DB.prepare('UPDATE community_users SET display_name=?,bio=?,interests_json=?,updated_at=? WHERE id=?')
-        .bind(name,bio,JSON.stringify(interests),nowIso(),user.id).run();
+      // Avatars are preset styles (palette:icon), never uploaded pictures.
+      const avatar=body.avatar===undefined?(user.avatar||''):String(body.avatar);
+      if(avatar && !/^[0-9]:[0-9i]$/.test(avatar)) return fail('Invalid avatar.');
+      await env.DB.prepare('UPDATE community_users SET display_name=?,bio=?,interests_json=?,avatar=?,onboarded_at=COALESCE(onboarded_at,?),updated_at=? WHERE id=?')
+        .bind(name,bio,JSON.stringify(interests),avatar,nowIso(),nowIso(),user.id).run();
       return result({ok:true});
     }
     if (method==='GET' && parts.join('/')==='channels') return await channelList(env.DB,user);

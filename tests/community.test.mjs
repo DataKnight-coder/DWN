@@ -6,7 +6,7 @@ import { handleCommunity } from '../server/communityApi.mjs';
 
 function database() {
   const sqlite=new DatabaseSync(':memory:');
-  for(const name of ['0001_crm.sql','0003_growth.sql','0004_offers.sql','0005_engagement.sql','0006_email_log.sql','0007_community.sql'])
+  for(const name of ['0001_crm.sql','0003_growth.sql','0004_offers.sql','0005_engagement.sql','0006_email_log.sql','0007_community.sql','0008_community_profile.sql'])
     sqlite.exec(readFileSync(new URL(`../migrations/${name}`,import.meta.url),'utf8'));
   const db={prepare(sql){let args=[];return{bind(...values){args=values;return this;},
     run(){const r=sqlite.prepare(sql).run(...args);return{meta:{changes:Number(r.changes)}};},
@@ -107,4 +107,33 @@ test('security check is only spent after the form passes validation',async()=>{
     assert.equal(response.status,403);
     assert.equal(response.headers.get('X-Check-Used'),'1','a rejected check tells the page to reset the box');
   }finally{globalThis.fetch=originalFetch;}
+});
+
+test('photo-only messages, avatar choice and the welcome profile pop-up flag',async()=>{
+  const {sqlite,db}=database();
+  const userId=crypto.randomUUID(),session='c'.repeat(64);
+  const {tokenHash}=await import('../server/community.mjs');
+  sqlite.prepare('INSERT INTO community_users(id,email,display_name,verified_at) VALUES(?,?,?,?)')
+    .run(userId,'cee@example.com','Cee Member',new Date().toISOString());
+  sqlite.prepare('INSERT INTO community_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)')
+    .run(await tokenHash(session),userId,new Date(Date.now()+86400000).toISOString());
+  const objects=new Map();const bucket={async put(key,bytes){objects.set(key,bytes);},
+    async get(key){const value=objects.get(key);return value?{body:value}:null;},async delete(key){objects.delete(key);}};
+  const env={DB:db,COMMUNITY_FILES:bucket};const cookie=`dwn_community_session=${session}`;
+  let me=await (await call(env,'me','GET',undefined,cookie)).json();
+  assert.equal(me.user.onboarded,false);
+  assert.equal((await call(env,'me','PATCH',{displayName:'Cee Member',bio:'Hi',avatar:'bad',interests:[]},cookie)).status,400);
+  assert.equal((await call(env,'me','PATCH',{displayName:'Cee Member',bio:'Nurse in Calgary',avatar:'3:7',interests:['Real estate']},cookie)).status,200);
+  me=await (await call(env,'me','GET',undefined,cookie)).json();
+  assert.equal(me.user.onboarded,true);assert.equal(me.user.avatar,'3:7');
+  assert.equal((await call(env,'channels/general/messages','POST',{body:'',clientId:crypto.randomUUID()},cookie)).status,400);
+  const png=new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0,0,0,0,0]);
+  const upload=await (await call(env,'channels/general/attachments','POST',png,cookie,{'Content-Type':'image/png','X-Filename':'photo.png'})).json();
+  const posted=await call(env,'channels/general/messages','POST',{body:'',clientId:crypto.randomUUID(),attachmentIds:[upload.attachment.id]},cookie);
+  assert.equal(posted.status,201,'a photo can be sent without text');
+  const list=await (await call(env,'channels/general/messages','GET',undefined,cookie)).json();
+  const message=list.messages.at(-1);
+  assert.equal(message.attachments[0].content_type,'image/png');
+  assert.equal(message.author_avatar,'3:7');
+  sqlite.close();
 });

@@ -58,7 +58,7 @@ export async function currentUser(request, db) {
   const cookie = cookieValue(request);
   if (!cookie) return null;
   const hash = await tokenHash(cookie);
-  return db.prepare(`SELECT u.id,u.email,u.display_name,u.bio,u.interests_json,u.status,u.verified_at,
+  return db.prepare(`SELECT u.id,u.email,u.display_name,u.bio,u.interests_json,u.avatar,u.onboarded_at,u.status,u.verified_at,
     s.expires_at FROM community_sessions s JOIN community_users u ON u.id=s.user_id
     WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.expires_at>? AND u.status='active'`)
     .bind(hash, new Date().toISOString()).first();
