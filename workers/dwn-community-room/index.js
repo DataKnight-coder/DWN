@@ -8,7 +8,7 @@ export class CommunityRoom {
     if(row.tier==='free')return true;
     const now=new Date().toISOString();
     return !!await this.env.DB.prepare(`SELECT id FROM community_memberships WHERE user_id=? AND status='active'
-      AND starts_at<=? AND expires_at>? LIMIT 1`).bind(userId,now,now).first();
+      AND starts_at<=? AND expires_at>? UNION ALL SELECT id FROM community_users WHERE id=? AND role='admin' LIMIT 1`).bind(userId,now,now,userId).first();
   }
   async fetch(request){
     const url=new URL(request.url),userId=request.headers.get('X-Community-User'),channelId=request.headers.get('X-Community-Channel');

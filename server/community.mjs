@@ -64,9 +64,11 @@ export async function currentUser(request, db) {
     .bind(hash, new Date().toISOString()).first();
 }
 export async function hasPremium(db, userId, now = new Date().toISOString()) {
+  // Admins moderate every channel, so they always have members-only access.
   const row = await db.prepare(`SELECT id FROM community_memberships
-    WHERE user_id=? AND status='active' AND starts_at<=? AND expires_at>? LIMIT 1`)
-    .bind(userId, now, now).first();
+    WHERE user_id=? AND status='active' AND starts_at<=? AND expires_at>?
+    UNION ALL SELECT id FROM community_users WHERE id=? AND role='admin' LIMIT 1`)
+    .bind(userId, now, now, userId).first();
   return !!row;
 }
 export async function channelAccess(db, slug, userId) {

@@ -625,7 +625,7 @@ function App() {
     <AppBar title={`Hi, ${first}`} sub="DWN community" right={searchButton}/>
     <div className="scroll home">
       <article className="note">
-        <header><img src="/dr-hauwa-480.webp" alt="" width="48" height="48"/><span><strong>Dr. Hauwa <AdminBadge/></strong><small>Founder · pinned welcome</small></span></header>
+        <header><img src="/dr-hauwa-480.webp" alt="" width="48" height="48"/><span><strong className="name-line">Dr. Hauwa<AdminBadge/></strong><small>Founder · pinned welcome</small></span></header>
         {(letterOpen ? LETTER : LETTER.slice(0, 2)).map(p => <p key={p.slice(0, 16)}>{p}</p>)}
         <button className="link-btn" onClick={() => setLetterOpen(!letterOpen)}>{letterOpen ? 'Show less' : 'Read the full note'}</button>
       </article>
