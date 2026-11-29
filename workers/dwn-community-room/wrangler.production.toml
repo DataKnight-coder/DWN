@@ -1,0 +1,18 @@
+name = "dwn-community-room-production"
+main = "index.js"
+compatibility_date = "2026-11-17"
+workers_dev = false
+preview_urls = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "dwn-growth-production"
+database_id = "9546fbb3-ca79-4d15-9d8e-c5bd504be191"
+
+[[durable_objects.bindings]]
+name = "COMMUNITY_ROOM"
+class_name = "CommunityRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CommunityRoom"]
