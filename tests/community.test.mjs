@@ -170,3 +170,27 @@ test('members message the admin team privately; only admins see the inbox and re
   assert.ok(notes.notifications.some(n=>n.kind==='admin_reply'));
   sqlite.close();
 });
+
+test('one sync request returns channels, unread counts and notifications',async()=>{
+  const {sqlite,db}=database();
+  const {tokenHash}=await import('../server/community.mjs');
+  async function person(email,name,session){const id=crypto.randomUUID();
+    sqlite.prepare('INSERT INTO community_users(id,email,display_name,verified_at) VALUES(?,?,?,?)').run(id,email,name,new Date().toISOString());
+    sqlite.prepare('INSERT INTO community_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').run(await tokenHash(session),id,new Date(Date.now()+86400000).toISOString());
+    return `dwn_community_session=${session}`;}
+  const reader=await person('r@example.com','Rea Der','4'.repeat(64)), writer=await person('w@example.com','Wri Ter','5'.repeat(64));
+  const env={DB:db};
+  for(const text of ['one','two','three'])
+    assert.equal((await call(env,'channels/general/messages','POST',{body:text,clientId:crypto.randomUUID()},writer)).status,201);
+  let data=await (await call(env,'sync','GET',undefined,reader)).json();
+  const general=data.channels.find(c=>c.slug==='general');
+  assert.equal(general.unread,3);
+  assert.equal(general.last.body,'three');
+  assert.ok(Array.isArray(data.notifications));
+  assert.equal((await call(env,'channels/general/read','POST',{},reader)).status,200);
+  data=await (await call(env,'sync','GET',undefined,reader)).json();
+  assert.equal(data.channels.find(c=>c.slug==='general').unread,0);
+  const mine=await (await call(env,'sync','GET',undefined,writer)).json();
+  assert.equal(mine.channels.find(c=>c.slug==='general').unread,0,'your own messages are never unread');
+  sqlite.close();
+});

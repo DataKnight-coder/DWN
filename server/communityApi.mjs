@@ -85,17 +85,19 @@ async function logout({ request, env }) {
   return result({ ok: true },200,{ 'Set-Cookie': sessionCookie('',0,request) });
 }
 
-async function channelList(db,user) {
-  const premium = await hasPremium(db,user.id);
+async function channelData(db,user,premium) {
   const channels = (await db.prepare(`SELECT id,slug,name,description,tier,position FROM community_channels
     WHERE is_archived=0 ORDER BY position,name`).all()).results || [];
   const visible = channels.filter(c => c.tier === 'free' || premium);
-  const unread = (await db.prepare(`SELECT m.channel_id,COUNT(*) AS n FROM community_messages m
-    LEFT JOIN community_reads r ON r.channel_id=m.channel_id AND r.user_id=?
-    WHERE m.status='visible' AND m.parent_id IS NULL AND m.author_id<>?
-    AND NOT EXISTS(SELECT 1 FROM community_blocks b WHERE b.blocker_id=? AND b.blocked_id=m.author_id)
-    AND (r.last_read_at IS NULL OR m.created_at>r.last_read_at) GROUP BY m.channel_id`)
-    .bind(user.id,user.id,user.id).all()).results || [];
+  // Unread counts walk only messages newer than the member's last read, via the (channel_id, created_at)
+  // index, and stop at 99 so a busy channel never makes this query expensive.
+  let unread = [];
+  if (visible.length) unread = (await db.prepare(`SELECT c.id AS channel_id,(SELECT COUNT(*) FROM (SELECT 1 FROM community_messages m
+      WHERE m.channel_id=c.id AND m.created_at>COALESCE((SELECT last_read_at FROM community_reads r WHERE r.user_id=? AND r.channel_id=c.id),'')
+      AND m.status='visible' AND m.parent_id IS NULL AND m.author_id<>?
+      AND NOT EXISTS(SELECT 1 FROM community_blocks b WHERE b.blocker_id=? AND b.blocked_id=m.author_id) LIMIT 99)) AS n
+    FROM community_channels c WHERE c.id IN (${visible.map(()=>'?').join(',')})`)
+    .bind(user.id,user.id,user.id,...visible.map(c=>c.id)).all()).results || [];
   const counts = Object.fromEntries(unread.map(r => [r.channel_id,r.n]));
   // Latest message per visible channel, for the chat-list preview.
   let previews = [];
@@ -107,11 +109,12 @@ async function channelList(db,user) {
       ORDER BY x.created_at DESC,x.id DESC LIMIT 1) FROM community_channels c WHERE c.id IN (${visible.map(()=>'?').join(',')}))`)
     .bind(user.id,...visible.map(c=>c.id)).all()).results || [];
   const last = Object.fromEntries(previews.map(p => [p.channel_id,p]));
-  return result({ channels: visible.map(c => ({...c,unread:counts[c.id] || 0,last:last[c.id] ? {body:String(last[c.id].body).slice(0,120),
+  return { channels: visible.map(c => ({...c,unread:counts[c.id] || 0,last:last[c.id] ? {body:String(last[c.id].body).slice(0,120),
       author:last[c.id].author_name,at:last[c.id].created_at,files:last[c.id].files} : null})),
     locked: premium ? [] : channels.filter(c=>c.tier==='premium').map(c=>({slug:c.slug,name:c.name,description:c.description})),
-    premiumAvailable: !premium && channels.some(c=>c.tier==='premium'), premium, adminUnread: await adminUnread(db,user) });
+    premiumAvailable: !premium && channels.some(c=>c.tier==='premium'), premium, adminUnread: await adminUnread(db,user) };
 }
+async function channelList(db,user) { return result(await channelData(db,user,await hasPremium(db,user.id))); }
 
 async function messagesGet(db,user,slug,url) {
   const channel = await channelAccess(db,slug,user.id);
@@ -245,7 +248,7 @@ async function attachmentDownload(env,user,id) {
   if(!file)return fail('Not found.',404);
   return new Response(file.body,{headers:{'Content-Type':row.content_type,'Content-Length':String(row.byte_size),
     'Content-Disposition':`attachment; filename="${row.filename.replace(/["\\]/g,'_')}"`,
-    'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow','X-Content-Type-Options':'nosniff'}});
+    'Cache-Control':'private, max-age=2592000, immutable','X-Robots-Tag':'noindex, nofollow','X-Content-Type-Options':'nosniff'}});
 }
 
 async function search(db,user,url) {
@@ -264,15 +267,22 @@ async function search(db,user,url) {
   return result({results:rows});
 }
 
-async function notifications(db,user) {
-  const premium = await hasPremium(db,user.id);
+async function notificationData(db,user,premium) {
   const rows = (await db.prepare(`SELECT n.id,n.kind,n.text,n.created_at,n.read_at,c.slug
     FROM community_notifications n LEFT JOIN community_channels c ON c.id=n.channel_id
     LEFT JOIN community_messages m ON m.id=n.message_id
     WHERE n.user_id=? AND (c.id IS NULL OR (c.is_archived=0 AND (?=1 OR c.tier='free')))
     AND (m.id IS NULL OR NOT EXISTS(SELECT 1 FROM community_blocks b WHERE b.blocker_id=? AND b.blocked_id=m.author_id))
     ORDER BY n.created_at DESC LIMIT 50`).bind(user.id,premium?1:0,user.id).all()).results || [];
-  return result({notifications:rows});
+  return rows;
+}
+async function notifications(db,user) { return result({notifications:await notificationData(db,user,await hasPremium(db,user.id))}); }
+// One request for everything the app refreshes in the background: channel list, unread counts,
+// admin unread and notifications. Replaces three separate polls.
+async function sync(db,user) {
+  const premium = await hasPremium(db,user.id);
+  const [channels, notes] = await Promise.all([channelData(db,user,premium), notificationData(db,user,premium)]);
+  return result({...channels, notifications:notes});
 }
 
 export async function handleCommunity(context, path) {
@@ -309,6 +319,7 @@ export async function handleCommunity(context, path) {
         .bind(name,bio,JSON.stringify(interests),avatar,nowIso(),nowIso(),user.id).run();
       return result({ok:true});
     }
+    if (method==='GET' && parts.join('/')==='sync') return await sync(env.DB,user);
     if (method==='GET' && parts.join('/')==='channels') return await channelList(env.DB,user);
     if (method==='POST' && parts.join('/')==='metrics') {
       const body=await bodyJson(request);

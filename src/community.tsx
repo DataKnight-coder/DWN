@@ -247,18 +247,36 @@ function MessageList({ messages, me, onOpen, onImage, onThread, empty }:{ messag
   return <div className="messages">{out}<div ref={end}/></div>;
 }
 
+// Phone photos are often 3–8 MB. Resize to 1600px on the long side and re-encode as JPEG
+// so they upload in a second and load quickly for everyone. Small images are left alone.
+async function shrink(file:File):Promise<File> {
+  if (file.size < 400 * 1024) return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(bitmap.width * scale); canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob|null>(r => canvas.toBlob(r, 'image/jpeg', 0.82));
+    if (!blob || blob.size >= file.size) return file;
+    return new File([blob], file.name.replace(/.[^.]+$/, '') + '.jpg', { type:'image/jpeg' });
+  } catch { return file; }
+}
+
 function Composer({ placeholder, onSend, allowFiles, busy }:{ placeholder:string; onSend:(text:string, file:File|null)=>Promise<boolean>; allowFiles:boolean; busy:boolean }) {
   const [text, setText] = useState(''); const [file, setFile] = useState<File|null>(null); const [preview, setPreview] = useState('');
   const [error, setError] = useState(''); const input = useRef<HTMLInputElement>(null); const area = useRef<HTMLTextAreaElement>(null);
   const desktop = useMemo(() => typeof matchMedia !== 'undefined' && matchMedia('(pointer: fine)').matches, []);
   useEffect(() => { if (!file || !file.type.startsWith('image/')) { setPreview(''); return; } const u = URL.createObjectURL(file); setPreview(u); return () => URL.revokeObjectURL(u); }, [file]);
   useEffect(() => { const a = area.current; if (a) { a.style.height = 'auto'; a.style.height = Math.min(a.scrollHeight, 140) + 'px'; } }, [text]);
-  function pick(f:File|null) {
+  async function pick(f:File|null) {
     setError('');
     if (!f) return;
     if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(f.type)) { setError('Only JPEG, PNG, WebP and PDF files can be shared.'); return; }
-    if (f.size > 5 * 1024 * 1024) { setError('That file is over 5 MB.'); return; }
-    setFile(f);
+    const ready = f.type.startsWith('image/') ? await shrink(f) : f;
+    if (ready.size > 5 * 1024 * 1024) { setError('That file is over 5 MB.'); return; }
+    setFile(ready);
   }
   function clear() { setFile(null); if (input.current) input.current.value = ''; }
   async function submit() {
@@ -363,14 +381,16 @@ function App() {
 
   const refreshChannels = useCallback(async () => {
     if (!member) return;
-    const d = await api<{ channels:Channel[]; locked:Locked[]; premium:boolean; adminUnread:number }>('channels');
-    setChannels(d.channels); setLocked(d.locked || []); setPremium(d.premium); setAdminCount(d.adminUnread || 0);
+    // One background request returns channels, unread counts, admin unread and notifications.
+    const d = await api<{ channels:Channel[]; locked:Locked[]; premium:boolean; adminUnread:number; notifications:Notice[] }>('sync');
+    setChannels(d.channels); setLocked(d.locked || []); setPremium(d.premium); setAdminCount(d.adminUnread || 0); setNotes(d.notifications || []);
   }, [member]);
   const refreshMessages = useCallback(async () => {
     if (!channel) return;
     const d = await api<{ messages:Message[] }>('channels/' + encodeURIComponent(channel) + '/messages'); setMessages(d.messages);
   }, [channel]);
-  const refreshNotes = useCallback(async () => { if (member) setNotes((await api<{ notifications:Notice[] }>('notifications')).notifications); }, [member]);
+  const liveRef = useRef(false);
+  const refreshNotes = refreshChannels;
   const refreshAdmin = useCallback(async () => {
     if (!member) return;
     if (member.role === 'admin') {
@@ -379,7 +399,7 @@ function App() {
     } else { const d = await api<{ messages:Message[]; admins:{ display_name:string; avatar:string }[] }>('admin-chat'); setAdminMessages(d.messages); setAdmins(d.admins); }
   }, [member, inboxMember]);
 
-  useEffect(() => { if (member) { refreshChannels().catch(e => say(e.message, true)); refreshNotes().catch(() => {}); } }, [member, refreshChannels, refreshNotes]);
+  useEffect(() => { if (member) refreshChannels().catch(e => say(e.message, true)); }, [member, refreshChannels]);
   useEffect(() => {
     if (!channel) return;
     setMessages([]); refreshMessages().catch(e => say(e.message, true));
@@ -389,26 +409,35 @@ function App() {
   useEffect(() => { if (tab === 'admins') refreshAdmin().then(() => refreshChannels()).catch(e => say(e.message, true)); }, [tab, inboxMember, refreshAdmin, refreshChannels]);
   useEffect(() => {
     if (!member) return;
-    const t = window.setInterval(() => {
+    // Background refresh: one sync every 30 seconds while the app is on screen. An open chat updates
+    // instantly through the live connection, so it is only re-fetched here if that connection is down.
+    const tick = () => {
       if (document.visibilityState !== 'visible') return;
-      refreshChannels().catch(() => {}); refreshNotes().catch(() => {});
-      if (channel) refreshMessages().catch(() => {});
-      if (tab === 'admins') refreshAdmin().catch(() => {});
-    }, 12000);
+      refreshChannels().catch(() => {});
+      if (channel && !liveRef.current) refreshMessages().catch(() => {});
+    };
+    const t = window.setInterval(tick, 30000);
+    const onShow = () => { if (document.visibilityState === 'visible') tick(); };
+    document.addEventListener('visibilitychange', onShow);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', onShow); };
+  }, [member, channel, refreshChannels, refreshMessages]);
+  useEffect(() => {
+    if (!member || tab !== 'admins') return;
+    const t = window.setInterval(() => { if (document.visibilityState === 'visible') refreshAdmin().catch(() => {}); }, 20000);
     return () => clearInterval(t);
-  }, [member, channel, tab, refreshChannels, refreshNotes, refreshMessages, refreshAdmin]);
+  }, [member, tab, refreshAdmin]);
   useEffect(() => {
     if (!member || !channel) return;
     let closed = false, socket:WebSocket|undefined, retry:number|undefined, ping:number|undefined, delay = 1000;
     const connect = () => {
       if (closed) return;
       socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/community/channels/${encodeURIComponent(channel)}/live`);
-      socket.onopen = () => { delay = 1000; ping = window.setInterval(() => { if (socket?.readyState === WebSocket.OPEN) socket.send('ping'); }, 30000); };
+      socket.onopen = () => { delay = 1000; liveRef.current = true; ping = window.setInterval(() => { if (socket?.readyState === WebSocket.OPEN) socket.send('ping'); }, 45000); };
       socket.onmessage = ev => { if (ev.data === 'pong') return; try { if (JSON.parse(ev.data).type === 'changed') refreshMessages().catch(() => {}); } catch { /* ignore */ } };
-      socket.onclose = () => { if (ping) clearInterval(ping); if (!closed) { retry = window.setTimeout(connect, delay); delay = Math.min(delay * 2, 30000); } };
+      socket.onclose = () => { liveRef.current = false; if (ping) clearInterval(ping); if (!closed) { retry = window.setTimeout(connect, delay); delay = Math.min(delay * 2, 30000); } };
     };
     connect();
-    return () => { closed = true; if (retry) clearTimeout(retry); if (ping) clearInterval(ping); socket?.close(); };
+    return () => { closed = true; liveRef.current = false; if (retry) clearTimeout(retry); if (ping) clearInterval(ping); socket?.close(); };
   }, [member, channel, refreshMessages]);
   useEffect(() => {
     if (!thread || !channel) return;
