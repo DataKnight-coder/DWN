@@ -6,7 +6,7 @@ import { handleCommunity } from '../server/communityApi.mjs';
 
 function database() {
   const sqlite=new DatabaseSync(':memory:');
-  for(const name of ['0001_crm.sql','0003_growth.sql','0004_offers.sql','0005_engagement.sql','0006_email_log.sql','0007_community.sql','0008_community_profile.sql'])
+  for(const name of ['0001_crm.sql','0003_growth.sql','0004_offers.sql','0005_engagement.sql','0006_email_log.sql','0007_community.sql','0008_community_profile.sql','0009_community_admin_chat.sql'])
     sqlite.exec(readFileSync(new URL(`../migrations/${name}`,import.meta.url),'utf8'));
   const db={prepare(sql){let args=[];return{bind(...values){args=values;return this;},
     run(){const r=sqlite.prepare(sql).run(...args);return{meta:{changes:Number(r.changes)}};},
@@ -135,5 +135,38 @@ test('photo-only messages, avatar choice and the welcome profile pop-up flag',as
   const message=list.messages.at(-1);
   assert.equal(message.attachments[0].content_type,'image/png');
   assert.equal(message.author_avatar,'3:7');
+  sqlite.close();
+});
+
+test('members message the admin team privately; only admins see the inbox and reply',async()=>{
+  const {sqlite,db}=database();
+  const {tokenHash}=await import('../server/community.mjs');
+  async function person(email,name,session){const id=crypto.randomUUID();
+    sqlite.prepare('INSERT INTO community_users(id,email,display_name,verified_at) VALUES(?,?,?,?)').run(id,email,name,new Date().toISOString());
+    sqlite.prepare('INSERT INTO community_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)').run(await tokenHash(session),id,new Date(Date.now()+86400000).toISOString());
+    return {id,cookie:`dwn_community_session=${session}`};}
+  const member=await person('mem@example.com','Mem Ber','1'.repeat(64));
+  const other=await person('oth@example.com','Oth Er','2'.repeat(64));
+  const admin=await person('boss@example.com','Boss Admin','3'.repeat(64));
+  const env={DB:db,ADMIN_EMAILS:'boss@example.com'};
+  const me=await (await call(env,'me','GET',undefined,admin.cookie)).json();
+  assert.equal(me.user.role,'admin','ADMIN_EMAILS makes a community admin');
+  assert.equal((await call(env,'admin-chat','POST',{body:'Hello admins, my premium is not showing',clientId:crypto.randomUUID()},member.cookie)).status,201);
+  assert.equal((await call(env,'admin-inbox','GET',undefined,member.cookie)).status,403,'members cannot open the inbox');
+  const otherView=await (await call(env,'admin-chat','GET',undefined,other.cookie)).json();
+  assert.equal(otherView.messages.length,0,'another member cannot see the thread');
+  let channels=await (await call(env,'channels','GET',undefined,admin.cookie)).json();
+  assert.equal(channels.adminUnread,1);
+  const inbox=await (await call(env,'admin-inbox','GET',undefined,admin.cookie)).json();
+  assert.equal(inbox.threads[0].member_id,member.id);
+  const thread=await (await call(env,`admin-inbox/${member.id}`,'GET',undefined,admin.cookie)).json();
+  assert.equal(thread.messages.length,1);
+  assert.equal((await call(env,`admin-inbox/${member.id}`,'POST',{body:'We are on it',clientId:crypto.randomUUID()},admin.cookie)).status,201);
+  channels=await (await call(env,'channels','GET',undefined,member.cookie)).json();
+  assert.equal(channels.adminUnread,1,'member sees the reply as unread');
+  const mine=await (await call(env,'admin-chat','GET',undefined,member.cookie)).json();
+  assert.equal(mine.messages.at(-1).author_role,'admin');
+  const notes=await (await call(env,'notifications','GET',undefined,member.cookie)).json();
+  assert.ok(notes.notifications.some(n=>n.kind==='admin_reply'));
   sqlite.close();
 });

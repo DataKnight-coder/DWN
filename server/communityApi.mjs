@@ -1,6 +1,7 @@
 import { result, fail, originAllowed, bodyJson, cleanEmail, cleanName, randomToken,
   tokenHash, cookieValue, sessionCookie, currentUser, hasPremium, channelAccess,
   messageAccess, rateLimit, sendCommunityEmail, validClientId, validEmoji } from './community.mjs';
+import { handleAdminChat, syncAdminRole, adminUnread, isAdmin } from './communityAdminChat.mjs';
 
 const nowIso = () => new Date().toISOString();
 const limited = (value, max) => String(value || '').trim().slice(0, max);
@@ -96,8 +97,20 @@ async function channelList(db,user) {
     AND (r.last_read_at IS NULL OR m.created_at>r.last_read_at) GROUP BY m.channel_id`)
     .bind(user.id,user.id,user.id).all()).results || [];
   const counts = Object.fromEntries(unread.map(r => [r.channel_id,r.n]));
-  return result({ channels: visible.map(c => ({...c,unread:counts[c.id] || 0})),
-    premiumAvailable: !premium && channels.some(c=>c.tier==='premium'), premium });
+  // Latest message per visible channel, for the chat-list preview.
+  let previews = [];
+  if (visible.length) previews = (await db.prepare(`SELECT m.channel_id,m.body,m.created_at,u.display_name AS author_name,
+    (SELECT COUNT(*) FROM community_attachments a WHERE a.message_id=m.id) AS files
+    FROM community_messages m JOIN community_users u ON u.id=m.author_id
+    WHERE m.id IN (SELECT (SELECT x.id FROM community_messages x WHERE x.channel_id=c.id AND x.status='visible' AND x.parent_id IS NULL
+      AND NOT EXISTS(SELECT 1 FROM community_blocks b WHERE b.blocker_id=? AND b.blocked_id=x.author_id)
+      ORDER BY x.created_at DESC,x.id DESC LIMIT 1) FROM community_channels c WHERE c.id IN (${visible.map(()=>'?').join(',')}))`)
+    .bind(user.id,...visible.map(c=>c.id)).all()).results || [];
+  const last = Object.fromEntries(previews.map(p => [p.channel_id,p]));
+  return result({ channels: visible.map(c => ({...c,unread:counts[c.id] || 0,last:last[c.id] ? {body:String(last[c.id].body).slice(0,120),
+      author:last[c.id].author_name,at:last[c.id].created_at,files:last[c.id].files} : null})),
+    locked: premium ? [] : channels.filter(c=>c.tier==='premium').map(c=>({slug:c.slug,name:c.name,description:c.description})),
+    premiumAvailable: !premium && channels.some(c=>c.tier==='premium'), premium, adminUnread: await adminUnread(db,user) });
 }
 
 async function messagesGet(db,user,slug,url) {
@@ -108,7 +121,7 @@ async function messagesGet(db,user,slug,url) {
   const before = url.searchParams.get('before');
   if (before && !/^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(before)) return fail('Invalid cursor.');
   const rows = (await db.prepare(`SELECT m.id,m.author_id,m.parent_id,m.body,m.created_at,m.edited_at,
-    u.display_name AS author_name,u.avatar AS author_avatar,u.bio AS author_bio,
+    u.display_name AS author_name,u.avatar AS author_avatar,u.bio AS author_bio,u.role AS author_role,
     (SELECT COUNT(*) FROM community_messages replies WHERE replies.parent_id=m.id AND replies.status='visible') AS replies
     FROM community_messages m JOIN community_users u ON u.id=m.author_id
     WHERE m.channel_id=? AND m.status='visible' AND m.parent_id ${parent ? '= ?' : 'IS NULL'}
@@ -275,8 +288,14 @@ export async function handleCommunity(context, path) {
     if (method==='POST' && parts.join('/')==='auth/logout') return await logout(context);
     const user = await currentUser(request,env.DB);
     if (!user || !user.verified_at) return fail('Sign in to continue.',401);
+    await syncAdminRole(env,user);
+    if (parts[0]==='admin-chat' || parts[0]==='admin-inbox') {
+      if (method!=='GET' && !originAllowed(request)) return forbidden();
+      const response = await handleAdminChat(request,env,user,parts);
+      if (response) return response;
+    }
     if (method==='GET' && parts.join('/')==='me') return result({user:{id:user.id,email:user.email,displayName:user.display_name,
-      bio:user.bio,interests:JSON.parse(user.interests_json||'[]'),avatar:user.avatar||'',onboarded:!!user.onboarded_at},premium:await hasPremium(env.DB,user.id)});
+      bio:user.bio,interests:JSON.parse(user.interests_json||'[]'),avatar:user.avatar||'',onboarded:!!user.onboarded_at,role:isAdmin(user)?'admin':'member'},premium:await hasPremium(env.DB,user.id)});
     if (method==='PATCH' && parts.join('/')==='me') {
       if (!originAllowed(request)) return forbidden();
       const body=await bodyJson(request);

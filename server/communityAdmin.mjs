@@ -41,7 +41,7 @@ export async function handleCommunityAdmin(context,path) {
     }
     if (method==='GET' && route==='members') {
       const q=trim(new URL(request.url).searchParams.get('q'),80);
-      const rows=(await db.prepare(`SELECT u.id,u.email,u.display_name,u.status,u.verified_at,u.created_at,
+      const rows=(await db.prepare(`SELECT u.id,u.email,u.display_name,u.status,u.role,u.verified_at,u.created_at,
         (SELECT MAX(expires_at) FROM community_memberships x WHERE x.user_id=u.id AND x.status='active') AS premium_until
         FROM community_users u WHERE u.email LIKE ? OR u.display_name LIKE ? ORDER BY u.created_at DESC LIMIT 100`)
         .bind(`%${q}%`,`%${q}%`).all()).results||[];
@@ -88,9 +88,16 @@ export async function handleCommunityAdmin(context,path) {
     }
     if (method==='PATCH' && parts[0]==='members' && parts.length===2 && idOk(parts[1])) {
       const body=await bodyJson(request);
-      if (!['active','suspended'].includes(body.status)) return fail('Invalid member status.');
       const row=await db.prepare('SELECT id FROM community_users WHERE id=?').bind(parts[1]).first();
       if (!row) return fail('Member not found.',404);
+      // Promote or demote a community admin. Admins answer the private admin inbox.
+      if (body.role!==undefined) {
+        if (!['admin','member'].includes(body.role)) return fail('Invalid member role.');
+        await db.prepare('UPDATE community_users SET role=?,updated_at=? WHERE id=?').bind(body.role,now(),row.id).run();
+        await logAudit(db,actor.email,`member_role_${body.role}`,'community_user',row.id);
+        return result({ok:true});
+      }
+      if (!['active','suspended'].includes(body.status)) return fail('Invalid member status.');
       await db.prepare('UPDATE community_users SET status=?,updated_at=? WHERE id=?').bind(body.status,now(),row.id).run();
       if (body.status==='suspended') await db.prepare('UPDATE community_sessions SET revoked_at=? WHERE user_id=? AND revoked_at IS NULL')
         .bind(now(),row.id).run();

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import TurnstileField from './components/TurnstileField';
 import offers from '../content/offers.json';
@@ -6,21 +6,28 @@ import { NEXT_TRAINING, NEXT_TRAINING_TIMES } from './config/training';
 import { CONTACT_EMAIL } from './config/contact';
 import './community.css';
 
-type Member = { id:string; email:string; displayName:string; bio:string; interests:string[]; avatar:string; onboarded:boolean };
-type Channel = { id:string; slug:string; name:string; description:string; tier:'free'|'premium'; unread:number };
+/* Layout: WhatsApp for chats and the chat list, Slack for the desktop sidebar and threads,
+   Skool for the Home tab, Discord for private messages with the admin team. */
+
+type Role = 'admin' | 'member';
+type Member = { id:string; email:string; displayName:string; bio:string; interests:string[]; avatar:string; onboarded:boolean; role:Role };
+type Preview = { body:string; author:string; at:string; files:number } | null;
+type Channel = { id:string; slug:string; name:string; description:string; tier:'free'|'premium'; unread:number; last:Preview };
+type Locked = { slug:string; name:string; description:string };
 type Reaction = { emoji:string; n:number };
 type Attachment = { id:string; filename:string; content_type:string; byte_size:number };
-type Message = { id:string; author_id:string; author_name:string; author_avatar?:string; author_bio?:string; parent_id:string|null;
-  body:string; created_at:string; replies:number; reactions:Reaction[]; attachments:Attachment[] };
+type Message = { id:string; author_id:string; author_name:string; author_avatar?:string; author_role?:Role; author_bio?:string;
+  parent_id?:string|null; body:string; created_at:string; replies?:number; reactions?:Reaction[]; attachments?:Attachment[] };
 type Notice = { id:string; kind:string; text:string; created_at:string; read_at:string|null; slug:string|null };
-type Content = { id:string; kind:string; title:string; body:string; url:string|null; starts_at:string|null; slug:string|null };
-type View = 'home' | 'channel';
+type Thread = { member_id:string; display_name:string; avatar:string; email:string; last_body:string; last_at:string; last_role:Role; unread:number };
+type Tab = 'home' | 'chats' | 'admins' | 'activity' | 'you';
 
 const offer = (id:string) => offers.find(o => o.id === id)!;
 const MEMBERSHIP = offer('dwn-membership').url;
 const TRAINING = offer('monetization-masterclass').url;
 const AWN = offer('african-wealth-network').url;
 const FREE_GUIDE = offer('free-guide').url;
+const REACTIONS = ['👍', '❤️', '👏', '🎉', '💡', '🙌'];
 
 const api = async <T,>(path:string, options:RequestInit={}):Promise<T> => {
   const response = await fetch(`/api/community/${path}`, { credentials:'same-origin', cache:'no-store', ...options });
@@ -30,586 +37,682 @@ const api = async <T,>(path:string, options:RequestInit={}):Promise<T> => {
 };
 const send = <T,>(path:string, body:object, method='POST') =>
   api<T>(path, { method, headers:{ 'Content-Type':'application/json' }, body:JSON.stringify(body) });
-const time = (value:string) => new Date(value).toLocaleString(undefined, { dateStyle:'medium', timeStyle:'short' });
 
-/* ---------- Avatars: preset styles, no photo upload needed ---------- */
-const PALETTES = [
-  ['#0E3328', '#3E7B55'], ['#14324A', '#2E8B8B'], ['#5B2245', '#C25A7C'], ['#7A3E12', '#E0894A'], ['#123C69', '#4FA3D9'],
-  ['#4D5B23', '#B9A65A'], ['#2D2A6E', '#7A6BD8'], ['#0F5132', '#5CC497'], ['#7B2F1E', '#D9A441'], ['#22282E', '#6B7C8C'],
-];
-const ICONS = ['🌍', '✦', '🌿', '🦁', '🌺', '💡', '📈', '🏡', '🎓', '🚀'];
+/* ---------- Time helpers ---------- */
+const clock = (v:string) => new Date(v).toLocaleTimeString(undefined, { hour:'numeric', minute:'2-digit' });
+function dayLabel(v:string) {
+  const d = new Date(v), today = new Date(); const y = new Date(); y.setDate(today.getDate() - 1);
+  if (d.toDateString() === today.toDateString()) return 'Today';
+  if (d.toDateString() === y.toDateString()) return 'Yesterday';
+  return d.toLocaleDateString(undefined, { weekday:'short', day:'numeric', month:'short' });
+}
+function listTime(v?:string) {
+  if (!v) return '';
+  const d = new Date(v);
+  return d.toDateString() === new Date().toDateString() ? clock(v) : dayLabel(v);
+}
+
+/* ---------- Icons: one small hand-drawn set, 24px grid, 1.8 stroke ---------- */
+const ICONS:Record<string, React.ReactNode> = {
+  home: <path d="M3.5 10.2 12 3.5l8.5 6.7V19a1.5 1.5 0 0 1-1.5 1.5h-4.2v-5.8H9.2v5.8H5A1.5 1.5 0 0 1 3.5 19z"/>,
+  chat: <path d="M12 3.6c4.9 0 8.6 3.3 8.6 7.6s-3.7 7.6-8.6 7.6c-1 0-2-.1-2.9-.4L4.4 20l1.1-3.5C4.2 15.1 3.4 13.3 3.4 11.2 3.4 6.9 7.1 3.6 12 3.6z"/>,
+  shield: <path d="M12 3.2 19.5 6v5.3c0 4.6-3.1 8.2-7.5 9.5-4.4-1.3-7.5-4.9-7.5-9.5V6z"/>,
+  bell: <><path d="M6.2 9.6a5.8 5.8 0 0 1 11.6 0c0 4.6 1.9 6.6 1.9 6.6H4.3s1.9-2 1.9-6.6z"/><path d="M10 19.6a2.1 2.1 0 0 0 4 0"/></>,
+  user: <><circle cx="12" cy="8.2" r="4"/><path d="M4.5 20.5c.6-3.8 3.7-6.3 7.5-6.3s6.9 2.5 7.5 6.3"/></>,
+  search: <><circle cx="10.8" cy="10.8" r="6.6"/><path d="m20 20-4.4-4.4"/></>,
+  back: <path d="M15 4.5 7.5 12l7.5 7.5"/>,
+  chevron: <path d="m9 5 7 7-7 7"/>,
+  clip: <path d="m19.6 11.4-7.9 7.9a5 5 0 0 1-7-7l8.3-8.4a3.3 3.3 0 0 1 4.7 4.7l-8.2 8.2a1.6 1.6 0 0 1-2.3-2.3l7.4-7.4"/>,
+  send: <path d="M4.2 11.6 19.6 4.6c.5-.2 1 .3.8.8l-7 15.4c-.2.5-1 .5-1.1-.1L11 13.1 3.8 11.6c-.5-.1-.6-.9-.1-1z" />,
+  lock: <><rect x="5" y="10.5" width="14" height="10" rx="2.2"/><path d="M8.3 10.5V8a3.7 3.7 0 0 1 7.4 0v2.5"/></>,
+  pin: <><path d="M9.2 3.5h5.6l-.9 5.6 3.6 3.7H6.5l3.6-3.7z"/><path d="M12 12.8v7.7"/></>,
+  close: <path d="M6 6l12 12M18 6 6 18"/>,
+  check: <path d="m5 12.5 4.4 4.4L19 7.3"/>,
+  reply: <><path d="M9.5 14.5 4.5 9.5l5-5"/><path d="M4.5 9.5h9.8a5.2 5.2 0 0 1 5.2 5.2v4.8"/></>,
+  flag: <path d="M5.5 21V4h11.5l-2.2 4.2L17 12.5H5.5"/>,
+  copy: <><rect x="8.5" y="8.5" width="11.5" height="11.5" rx="2"/><path d="M15.5 8.5V5.5a1.5 1.5 0 0 0-1.5-1.5H5.5A1.5 1.5 0 0 0 4 5.5V14a1.5 1.5 0 0 0 1.5 1.5h3"/></>,
+  out: <><path d="M14.5 4h3.5a1.5 1.5 0 0 1 1.5 1.5v13a1.5 1.5 0 0 1-1.5 1.5h-3.5"/><path d="M10 16.5 14.5 12 10 7.5M14.5 12H3.5"/></>,
+  edit: <path d="M4 20h4.2L19.5 8.7a2.1 2.1 0 0 0-3-3L5.2 17z"/>,
+  external: <><path d="M13.5 4.5h6v6M19.5 4.5l-8.5 8.5"/><path d="M17.5 13.8V19a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 19V8A1.5 1.5 0 0 1 5 6.5h5.2"/></>,
+  calendar: <><rect x="3.5" y="5" width="17" height="15.5" rx="2.2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></>,
+  doc: <><path d="M7 3.5h7l4.5 4.5v12.5H7A1.5 1.5 0 0 1 5.5 19V5A1.5 1.5 0 0 1 7 3.5z"/><path d="M13.8 3.5V8h4.7"/></>,
+  globe: <><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.4 2.3 3.5 5.1 3.5 8.5s-1.1 6.2-3.5 8.5c-2.4-2.3-3.5-5.1-3.5-8.5S9.6 5.8 12 3.5z"/></>,
+  star: <path d="m12 3.8 2.5 5.2 5.7.8-4.1 4 1 5.6L12 16.7l-5.1 2.7 1-5.6-4.1-4 5.7-.8z"/>,
+  plus: <path d="M12 5v14M5 12h14"/>,
+};
+function Icon({ name, size = 22, filled = false, label }:{ name:string; size?:number; filled?:boolean; label?:string }) {
+  return <svg className="icon" width={size} height={size} viewBox="0 0 24 24" fill={filled ? 'currentColor' : 'none'} stroke="currentColor"
+    strokeWidth={filled ? 1.2 : 1.8} strokeLinecap="round" strokeLinejoin="round" role={label ? 'img' : undefined}
+    aria-label={label} aria-hidden={label ? undefined : true}>{ICONS[name]}</svg>;
+}
+
+/* ---------- Avatars: flat colour + initials, chosen by the member ---------- */
+const COLOURS = ['#0E3328', '#2F6B4F', '#1F5C7A', '#6A3D7A', '#9A4A2B', '#7A6420', '#3D4A8C', '#8C3B4F', '#2E5E5A', '#4A4A44'];
 function initials(name:string) {
   const parts = name.trim().split(/\s+/).filter(Boolean);
   return ((parts[0]?.[0] || '') + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase() || '?';
 }
-function hashPalette(name:string) { let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % PALETTES.length; }
+function colourIndex(name:string, code?:string) {
+  if (code && /^[0-9]:/.test(code)) return Number(code[0]);
+  let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % COLOURS.length;
+}
 function Avatar({ name, code, size = 40 }:{ name:string; code?:string; size?:number }) {
-  const [p, i] = code && /^[0-9]:[0-9i]$/.test(code) ? code.split(':') : [String(hashPalette(name)), 'i'];
-  const [a, b] = PALETTES[Number(p)];
-  const label = i === 'i' ? initials(name) : ICONS[Number(i)];
-  return <span className="avatar" aria-hidden="true"
-    style={{ width:size, height:size, fontSize:size * (i === 'i' ? 0.38 : 0.5), background:`linear-gradient(135deg, ${a}, ${b})` }}>{label}</span>;
+  return <span className="avatar" aria-hidden="true" style={{ width:size, height:size, fontSize:size * 0.38, background:COLOURS[colourIndex(name, code)] }}>{initials(name)}</span>;
+}
+function AdminBadge() { return <span className="admin-badge"><Icon name="shield" size={12} filled/>Admin</span>; }
+
+/* ---------- Shared content ---------- */
+const LETTER = [
+  'Welcome to the DWN community. I am so glad you are here.',
+  'I started in Canada working in a Walmart freezer, even though I had a PhD. I thought a job was the whole plan. I had to figure out careers, business and property the hard way, often with no one to ask. I built this space so that you do not have to do it alone.',
+  'Ask questions, share what you are learning and meet immigrants, diaspora professionals and entrepreneurs who are building their next chapter too. I teach what I have learned and what official sources say. No hype, and nobody here will promise you results.',
+  'Start by introducing yourself in Welcome: where you are, what you do, and one thing you want to build this year.',
+];
+const PINS:Record<string,string> = {
+  welcome: 'Introduce yourself: where you are, what you do, and one thing you want to build this year.',
+  general: 'Ask questions, share what you are learning and help each other. Share knowledge, not guarantees.',
+  opportunities: 'Share opportunities you have checked yourself, with the official link and who it is for. No spam.',
+  'digital-income': 'Share what you are testing, what worked, what did not, and the official rules you found.',
+  'ai-business': 'Share prompts, tools and workflows. Check platform terms before you rely on them.',
+  'real-estate': 'Rules differ by province, state and country. Confirm with official sources and licensed professionals.',
+};
+const FAQ:[string,string][] = [
+  ['What is the DWN community?', 'A private space by Dr. Hauwa for immigrants, diaspora professionals and entrepreneurs to ask questions, share what they are learning and connect. Free channels are open to everyone who signs in. DWN members also get members-only channels.'],
+  ['Is it free?', 'Yes. Welcome, General and Opportunities are free. Digital Income, AI & Business and Real Estate are part of DWN membership, which is paid. You see the price at checkout on Selfany.'],
+  ['How do I sign in?', 'There is no password. Enter your email and we send a one-time sign-in link that works for 15 minutes. You stay signed in on that device for up to 30 days.'],
+  ['How do I contact an admin?', 'Open the Admins tab. It is a private chat: only you and the admin team can read it. Admins have a green Admin label everywhere in the community.'],
+  ['I paid for DWN. When do members-only channels open?', 'They open after the team confirms your payment. Sign in with the same email you used on Selfany. If they have not opened, message the admins.'],
+  ['Can I share photos and files?', 'Yes. Tap the paperclip to add a JPEG, PNG, WebP or PDF up to 5 MB. Only people who can see that channel can open it.'],
+  ['Who can see my posts and profile?', 'Only signed-in members. The community is hidden from search engines, and members-only channels are visible to DWN members only.'],
+  ['Will I get marketing emails?', 'No. We only email you sign-in links and account messages. Marketing emails need your separate consent.'],
+  ['What are the rules?', 'Be respectful. Share knowledge, not guarantees. No spam, selling in messages or sharing other people’s personal information. Tap a message and choose Report if something worries you.'],
+  ['Does the community guarantee income or a job?', 'No. Education and community can support your decisions, but results depend on your situation and effort.'],
+  ['How do I delete my account?', `Message the admins or email ${CONTACT_EMAIL} from the address you signed in with.`],
+];
+
+function Faq() {
+  return <div className="faq">{FAQ.map(([q, a]) => <details key={q}><summary>{q}<Icon name="plus" size={18}/></summary><p>{a}</p></details>)}</div>;
 }
 
-/* ---------- Site chrome (matches the static pages) ---------- */
-function SiteHeader({ member, premium, onProfile, onLogout }:{ member?:Member|null; premium?:boolean; onProfile?:()=>void; onLogout?:()=>void }) {
-  const [menu, setMenu] = useState(false);
+/* ---------- Website chrome ---------- */
+function SiteHeader({ premium }:{ premium?:boolean }) {
+  const [open, setOpen] = useState(false);
   return <header className="site-header">
-    <div className="header-inner">
-      <a className="wordmark" href="/" aria-label="Dr. Hauwa home">DR. HAUWA</a>
-      <nav aria-label="Primary navigation" className={menu ? 'open' : ''}>
-        <a href="/about/">About</a>
-        <a href="/opportunities/">Opportunities</a>
-        <a href="/diaspora-wealth-network/">DWN</a>
-        <a href="/ai-training/">AI training</a>
-        <a href="/community/" aria-current="page">Community</a>
-        <a href="/blog/">Blog</a>
-      </nav>
-      <div className="header-actions">
-        {!premium && <a className="header-cta" href={MEMBERSHIP} data-offer-id="dwn-membership" data-cta="community_header_membership" target="_blank" rel="noreferrer">Become a member</a>}
-        {member && <div className="me-menu">
-          <button type="button" className="me-button" onClick={onProfile} aria-label="Edit your profile"><Avatar name={member.displayName} code={member.avatar} size={36}/></button>
-          <button type="button" className="ghost small" onClick={onLogout}>Sign out</button>
-        </div>}
-        <button type="button" className="menu-toggle" aria-expanded={menu} aria-label="Site menu" onClick={() => setMenu(!menu)}>☰</button>
-      </div>
-    </div>
+    <a className="wordmark" href="/">DR. HAUWA</a>
+    <nav aria-label="Website" className={open ? 'open' : ''}>
+      <a href="/about/">About</a><a href="/opportunities/">Opportunities</a><a href="/diaspora-wealth-network/">DWN</a>
+      <a href="/ai-training/">AI training</a><a href="/community/" aria-current="page">Community</a><a href="/blog/">Blog</a>
+    </nav>
+    {!premium && <a className="header-cta" href={MEMBERSHIP} target="_blank" rel="noreferrer" data-offer-id="dwn-membership" data-cta="community_header_membership">Become a member</a>}
+    <button className="menu-button" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Close' : 'Menu'}</button>
   </header>;
 }
-
 function SiteFooter() {
   return <footer className="site-footer">
-    <div className="footer-brand">
-      <strong>DR. HAUWA</strong>
-      <p>Career, business and wealth education for immigrants and diaspora professionals.</p>
-      <div className="socials">
-        <a href="https://www.facebook.com/drhauwaphd" target="_blank" rel="noreferrer" aria-label="Facebook">FB</a>
-        <a href="https://www.instagram.com/drhauwaphd" target="_blank" rel="noreferrer" aria-label="Instagram">IG</a>
-        <a href="https://vt.tiktok.com/ZSQhPTGCW/" target="_blank" rel="noreferrer" aria-label="TikTok">TT</a>
-      </div>
-    </div>
-    <nav aria-label="Explore">
-      <b>Explore</b>
-      <a href="/">Home</a><a href="/about/">About Dr. Hauwa</a><a href="/opportunities/">Opportunities</a>
-      <a href="/ai-training/">AI training</a><a href="/blog/">Guides</a>
+    <div><strong>DR. HAUWA</strong><p>Career, business and wealth education for immigrants and diaspora professionals.</p></div>
+    <nav aria-label="Footer">
+      <a href="/">Home</a><a href="/about/">About</a><a href="/opportunities/">Opportunities</a><a href="/ai-training/">AI training</a>
+      <a href="/diaspora-wealth-network/">DWN membership</a><a href="/blog/">Guides</a><a href="/privacy-policy/">Privacy</a><a href="/terms/">Terms</a>
+      <a href="/disclaimer/">Disclaimer</a><a href="https://www.instagram.com/drhauwaphd" target="_blank" rel="noreferrer">Instagram</a>
+      <a href="https://www.facebook.com/drhauwaphd" target="_blank" rel="noreferrer">Facebook</a><a href="https://vt.tiktok.com/ZSQhPTGCW/" target="_blank" rel="noreferrer">TikTok</a>
     </nav>
-    <nav aria-label="Membership">
-      <b>Community</b>
-      <a href="/community/">DWN community</a>
-      <a href="/diaspora-wealth-network/">DWN membership</a>
-      <a href={TRAINING} target="_blank" rel="noreferrer">Free quarterly training</a>
-      <a href={AWN} target="_blank" rel="noreferrer">African Wealth Network</a>
-      <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>
-    </nav>
-    <nav aria-label="Legal">
-      <b>Legal</b>
-      <a href="/privacy-policy/">Privacy</a><a href="/terms/">Terms</a><a href="/disclaimer/">Disclaimer</a><a href="/#unsubscribe">Stop DWN emails</a>
-    </nav>
-    <p className="copyright">© {new Date().getFullYear()} Dr. Hauwa · Diaspora Wealth Network</p>
+    <p>© {new Date().getFullYear()} Dr. Hauwa · {CONTACT_EMAIL}</p>
   </footer>;
 }
 
-/* ---------- Shared content ---------- */
-const WELCOME_LETTER = [
-  'Welcome to the DWN community. I am so glad you are here.',
-  'I started in Canada working in a Walmart freezer, even though I had a PhD. I thought a job was the whole plan. I had to figure out careers, business and property the hard way, often with no one to ask. I built this space so that you do not have to do it alone.',
-  'Here you can ask questions, share what you are learning and meet immigrants, diaspora professionals and entrepreneurs who are building their next chapter too. I teach what I have learned and what official sources say. No hype, and nobody here will promise you results.',
-  'Start by introducing yourself in #Welcome: where you are, what you do, and one thing you want to build this year. I cannot wait to meet you.',
-];
-const CHANNEL_PINS:Record<string,string> = {
-  welcome: 'Introduce yourself: where you are, what you do, and one thing you want to build this year. Then say hello to two other members.',
-  general: 'Ask questions, share what you are learning and help each other. Be kind, be specific, and share knowledge, not guarantees.',
-  opportunities: 'Share opportunities you have checked yourself. Add the official link and say who it is for. No spam, referral-farming or get-rich-quick posts.',
-  'digital-income': 'Member space for digital income skills. Share what you are testing, what worked, what did not, and the official rules you found.',
-  'ai-business': 'Practical AI and business workflows. Share prompts, tools and processes, and always check platform terms before you rely on them.',
-  'real-estate': 'Property education for DWN members. Rules differ by province, state and country, so always confirm with official sources and licensed professionals.',
-};
-const FAQ = [
-  ['What is the DWN community?', 'A private space by Dr. Hauwa for immigrants, diaspora professionals and entrepreneurs to ask questions, share what they are learning and connect. Free channels are open to everyone who signs in. DWN members also get exclusive channels.'],
-  ['Is it free to join?', 'Yes. The Welcome, General and Opportunities channels are free. The Digital Income, AI & Business and Real Estate channels are part of DWN membership, which is paid. You see the price at checkout on Selfany.'],
-  ['How do I sign in? Is there a password?', 'No password. Enter your email and we send you a one-time sign-in link that works for 15 minutes. You stay signed in on that device for up to 30 days.'],
-  ['What does DWN membership add?', 'The premium channels, plus the DWN membership itself: community education and mentorship across 18 income pathways. Check the Selfany offer page for the current terms.'],
-  ['I paid for DWN. When do premium channels unlock?', 'Premium access is switched on after the team confirms your payment. Sign in with the same email you used on Selfany. If it has not unlocked, email ' + CONTACT_EMAIL + '.'],
-  ['Can I share photos and files?', 'Yes. Use the paperclip to add a JPEG, PNG, WebP or PDF up to 5 MB. Only members who can see that channel can open it.'],
-  ['Who can see my posts and profile?', 'Only signed-in members. The community is hidden from search engines, and premium channels are visible only to DWN members.'],
-  ['Will joining add me to marketing emails?', 'No. We only email you sign-in links and important account messages. Marketing emails need your separate consent.'],
-  ['What are the community rules?', 'Be respectful. Share knowledge, not guarantees. No spam, selling in messages or sharing other people’s personal information. Use Report on any message that worries you, and the team will review it.'],
-  ['Does the community guarantee income or a job?', 'No. Education, mentorship and community can support your decisions, but results depend on your situation and effort.'],
-  ['How do I update or delete my account?', 'Click your avatar at the top to edit your name, bio and avatar. To delete your account, email ' + CONTACT_EMAIL + ' from the address you signed in with.'],
-];
-
-function FaqSection() {
-  return <section className="faq" aria-labelledby="faq-title">
-    <div className="faq-intro">
-      <p className="eyebrow">FAQ</p>
-      <h2 id="faq-title">Questions, answered</h2>
-      <p>Everything you need to know about the DWN community. Still curious? Email <a href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>.</p>
-    </div>
-    <div className="faq-list">
-      {FAQ.map(([q, a], index) => <details key={q} open={index === 0}>
-        <summary><span>{q}</span><i aria-hidden="true"/></summary>
-        <p>{a}</p>
-      </details>)}
-    </div>
-  </section>;
-}
-
-function GrowLinks({ premium }:{ premium?:boolean }) {
-  return <section className="grow" aria-labelledby="grow-title">
-    <p className="eyebrow">Keep growing</p>
-    <h2 id="grow-title">More from Dr. Hauwa</h2>
-    <div className="grow-grid">
-      <a className="grow-card feature" href={TRAINING} target="_blank" rel="noreferrer" data-offer-id="monetization-masterclass" data-cta="community_training">
-        <small>Free · {NEXT_TRAINING}</small><strong>Free quarterly training</strong>
-        <span>{NEXT_TRAINING_TIMES}</span><em>Reserve your spot ↗</em>
-      </a>
-      <a className="grow-card" href="/ai-training/"><small>Guide</small><strong>AI training work</strong><span>How AI-training jobs work, the platforms, and how to avoid scams.</span><em>Explore →</em></a>
-      <a className="grow-card" href="/opportunities/"><small>Free resources</small><strong>Opportunities</strong><span>Every free guide, training and offer in one place.</span><em>See all →</em></a>
-      {!premium && <a className="grow-card dark" href={MEMBERSHIP} target="_blank" rel="noreferrer" data-offer-id="dwn-membership" data-cta="community_grow_membership">
-        <small>Membership</small><strong>Join DWN</strong><span>Unlock the premium channels, mentorship and 18 income pathways.</span><em>Become a member ↗</em></a>}
-      <a className="grow-card" href={AWN} target="_blank" rel="noreferrer" data-offer-id="african-wealth-network" data-cta="community_awn">
-        <small>For Africa</small><strong>African Wealth Network</strong><span>Dr. Hauwa’s classroom for people in Africa.</span><em>Join AWN ↗</em></a>
-      <a className="grow-card" href={FREE_GUIDE} target="_blank" rel="noreferrer" data-offer-id="free-guide" data-cta="community_free_guide">
-        <small>Free</small><strong>How to Make Money Online</strong><span>A free beginner guide to practical online income options.</span><em>Download ↗</em></a>
-    </div>
-  </section>;
-}
-
-function WelcomeLetter({ compact }:{ compact?:boolean }) {
-  return <article className={'letter' + (compact ? ' compact' : '')}>
-    <img src="/dr-hauwa-480.webp" alt="Dr. Hauwa" width="96" height="96"/>
-    <div>
-      <p className="eyebrow">A note from the founder</p>
-      {WELCOME_LETTER.map(p => <p key={p.slice(0, 20)}>{p}</p>)}
-      <p className="signature">Dr. Hauwa Christiana Amiebenomo, PhD<br/><small>Founder, Diaspora Wealth Network</small></p>
-    </div>
-  </article>;
-}
-
-/* ---------- Profile form (pop-up after joining, and from the avatar) ---------- */
-const INTERESTS = ['Careers', 'AI training', 'Digital income', 'Business', 'Real estate', 'Cybersecurity', 'Credit & money', 'Networking'];
-function ProfileForm({ member, first, onSaved, onSkip }:{ member:Member; first:boolean; onSaved:()=>void; onSkip:()=>void }) {
+/* ---------- Profile sheet (first visit and edit) ---------- */
+const INTERESTS = ['Careers', 'AI training', 'Digital income', 'Business', 'Real estate', 'Cybersecurity', 'Credit and money', 'Networking'];
+function ProfileSheet({ member, first, onDone, onClose }:{ member:Member; first:boolean; onDone:(msg:string)=>void; onClose:()=>void }) {
   const [name, setName] = useState(member.displayName);
   const [bio, setBio] = useState(member.bio);
-  const [avatar, setAvatar] = useState(member.avatar || `${hashPalette(member.displayName)}:i`);
+  const [colour, setColour] = useState(colourIndex(member.displayName, member.avatar));
   const [interests, setInterests] = useState<string[]>(member.interests);
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [palette, icon] = avatar.split(':');
-  const toggle = (value:string) => setInterests(list => list.includes(value) ? list.filter(v => v !== value) : list.length < 5 ? [...list, value] : list);
+  const [error, setError] = useState(''); const [saving, setSaving] = useState(false);
+  const toggle = (v:string) => setInterests(l => l.includes(v) ? l.filter(x => x !== v) : l.length < 5 ? [...l, v] : l);
   async function save(e:React.FormEvent) {
     e.preventDefault(); setSaving(true); setError('');
-    try { await send('me', { displayName:name, bio, avatar, interests }, 'PATCH'); onSaved(); }
+    try { await send('me', { displayName:name, bio, avatar:`${colour}:i`, interests }, 'PATCH'); onDone(first ? 'Profile ready. Welcome in.' : 'Profile saved'); }
     catch (err) { setError((err as Error).message); } finally { setSaving(false); }
   }
-  return <form className="profile-form" onSubmit={save}>
-    {first && <div className="profile-hero"><p className="eyebrow">Welcome to DWN</p><h2>Let the community get to know you</h2>
-      <p>Pick an avatar and add a short bio. It takes 30 seconds, and you can change it any time.</p></div>}
-    <div className="avatar-preview"><Avatar name={name || member.displayName} code={avatar} size={88}/>
-      <div><strong>{name || 'Your name'}</strong><span>{bio || 'Your short bio appears here.'}</span></div></div>
-    <fieldset><legend>Avatar colour</legend><div className="swatches">
-      {PALETTES.map(([a, b], index) => <button type="button" key={a} aria-label={`Colour ${index + 1}`} aria-pressed={palette === String(index)}
-        style={{ background:`linear-gradient(135deg, ${a}, ${b})` }} onClick={() => setAvatar(`${index}:${icon}`)}/>)}
-    </div></fieldset>
-    <fieldset><legend>Avatar style</legend><div className="icons">
-      <button type="button" aria-pressed={icon === 'i'} onClick={() => setAvatar(`${palette}:i`)}>{initials(name || member.displayName)}</button>
-      {ICONS.map((symbol, index) => <button type="button" key={symbol} aria-pressed={icon === String(index)} onClick={() => setAvatar(`${palette}:${index}`)}>{symbol}</button>)}
-    </div></fieldset>
-    <label>Display name<input value={name} onChange={e => setName(e.target.value)} minLength={2} maxLength={60} required/></label>
-    <label>Short bio <small>{bio.length}/240</small>
-      <textarea value={bio} onChange={e => setBio(e.target.value)} maxLength={240} rows={3}
-        placeholder="e.g. Nurse in Calgary, learning real estate and building a side business."/></label>
-    <fieldset><legend>What are you interested in? <small>(up to 5)</small></legend><div className="chips">
-      {INTERESTS.map(value => <button type="button" key={value} aria-pressed={interests.includes(value)} onClick={() => toggle(value)}>{value}</button>)}
-    </div></fieldset>
-    {error && <p className="notice error" role="alert">{error}</p>}
-    <div className="form-actions">
-      <button type="button" className="ghost" onClick={onSkip}>{first ? 'Skip for now' : 'Cancel'}</button>
-      <button className="primary" disabled={saving}>{saving ? 'Saving…' : first ? 'Save and enter the community' : 'Save profile'}</button>
-    </div>
-  </form>;
+  return <Sheet title={first ? 'Set up your profile' : 'Edit profile'} onClose={onClose}>
+    <form className="profile-form" onSubmit={save}>
+      {first && <p className="sheet-intro">Members see this next to your messages. You can change it any time.</p>}
+      <div className="profile-preview"><Avatar name={name || member.displayName} code={`${colour}:i`} size={72}/>
+        <div><strong>{name || 'Your name'}</strong><span>{bio || 'Short bio'}</span></div></div>
+      <div className="field"><span className="label">Avatar colour</span><div className="swatches">
+        {COLOURS.map((c, i) => <button type="button" key={c} style={{ background:c }} aria-label={`Colour ${i + 1}`} aria-pressed={colour === i} onClick={() => setColour(i)}>
+          {colour === i && <Icon name="check" size={16}/>}</button>)}</div></div>
+      <label className="field"><span className="label">Display name</span><input value={name} onChange={e => setName(e.target.value)} minLength={2} maxLength={60} required/></label>
+      <label className="field"><span className="label">Short bio <small>{bio.length}/240</small></span>
+        <textarea value={bio} onChange={e => setBio(e.target.value)} maxLength={240} rows={3} placeholder="Nurse in Calgary, learning real estate and building a side business"/></label>
+      <div className="field"><span className="label">Interests <small>up to 5</small></span><div className="chips">
+        {INTERESTS.map(v => <button type="button" key={v} aria-pressed={interests.includes(v)} onClick={() => toggle(v)}>{v}</button>)}</div></div>
+      {error && <p className="inline-error" role="alert">{error}</p>}
+      <div className="sheet-actions">
+        <button type="button" className="btn ghost" onClick={onClose}>{first ? 'Later' : 'Cancel'}</button>
+        <button className="btn primary" disabled={saving}>{saving ? 'Saving…' : 'Save'}</button>
+      </div>
+    </form>
+  </Sheet>;
 }
 
-/* ---------- Signed-out landing page ---------- */
+/* Bottom sheet on phones, centred dialog on desktop. */
+function Sheet({ title, onClose, children }:{ title:string; onClose:()=>void; children:React.ReactNode }) {
+  useEffect(() => { const k = (e:KeyboardEvent) => { if (e.key === 'Escape') onClose(); }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, [onClose]);
+  return <div className="scrim" onClick={onClose}>
+    <div className="sheet" role="dialog" aria-modal="true" aria-label={title} onClick={e => e.stopPropagation()}>
+      <div className="sheet-handle" aria-hidden="true"/>
+      <header><h2>{title}</h2><button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="close"/></button></header>
+      {children}
+    </div>
+  </div>;
+}
+
+/* ---------- Chat building blocks ---------- */
+type BubbleProps = { m:Message; mine:boolean; first:boolean; onOpen?:(m:Message)=>void; onImage:(a:Attachment)=>void; onThread?:(m:Message)=>void };
+function Bubble({ m, mine, first, onOpen, onImage, onThread }:BubbleProps) {
+  const admin = m.author_role === 'admin';
+  return <div className={'msg' + (mine ? ' mine' : '') + (first ? ' first' : '')}>
+    {!mine && <div className="msg-avatar">{first && <Avatar name={m.author_name} code={m.author_avatar} size={32}/>}</div>}
+    <div className="msg-col">
+      <div className={'bubble' + (admin && !mine ? ' admin' : '')} role={onOpen ? 'button' : undefined} tabIndex={onOpen ? 0 : undefined}
+        onClick={() => onOpen?.(m)} onKeyDown={e => { if (onOpen && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(m); } }}>
+        {!mine && first && <div className="msg-author" style={{ color:COLOURS[colourIndex(m.author_name, m.author_avatar)] }}>{m.author_name}{admin && <AdminBadge/>}</div>}
+        {m.attachments?.map(a => a.content_type.startsWith('image/')
+          ? <button type="button" key={a.id} className="photo" onClick={e => { e.stopPropagation(); onImage(a); }} aria-label={`Open photo ${a.filename}`}>
+              <img src={'/api/community/attachments/' + a.id} alt={a.filename} loading="lazy"/></button>
+          : <a key={a.id} className="file" href={'/api/community/attachments/' + a.id} download onClick={e => e.stopPropagation()}>
+              <Icon name="doc"/><span>{a.filename}<small>{Math.ceil(a.byte_size / 1024)} KB · PDF</small></span></a>)}
+        {m.body && <p>{m.body}</p>}
+        <time dateTime={m.created_at}>{clock(m.created_at)}</time>
+      </div>
+      {(m.reactions?.length || 0) > 0 && <div className="reactions">{m.reactions!.map(r => <span key={r.emoji}>{r.emoji} {r.n}</span>)}</div>}
+      {onThread && !!m.replies && <button className="thread-link" onClick={() => onThread(m)}>{m.replies} {m.replies === 1 ? 'reply' : 'replies'}</button>}
+    </div>
+  </div>;
+}
+
+function MessageList({ messages, me, onOpen, onImage, onThread, empty }:{ messages:Message[]; me:string; onOpen?:(m:Message)=>void; onImage:(a:Attachment)=>void; onThread?:(m:Message)=>void; empty:React.ReactNode }) {
+  const end = useRef<HTMLDivElement>(null);
+  useEffect(() => { end.current?.scrollIntoView({ block:'end' }); }, [messages.length]);
+  if (!messages.length) return <div className="chat-empty">{empty}</div>;
+  const out:React.ReactNode[] = [];
+  messages.forEach((m, i) => {
+    const prev = messages[i - 1];
+    if (!prev || dayLabel(prev.created_at) !== dayLabel(m.created_at)) out.push(<div className="day" key={'d' + m.id}><span>{dayLabel(m.created_at)}</span></div>);
+    const first = !prev || prev.author_id !== m.author_id || dayLabel(prev.created_at) !== dayLabel(m.created_at)
+      || new Date(m.created_at).getTime() - new Date(prev.created_at).getTime() > 5 * 60000;
+    out.push(<Bubble key={m.id} m={m} mine={m.author_id === me} first={first} onOpen={onOpen} onImage={onImage} onThread={onThread}/>);
+  });
+  return <div className="messages">{out}<div ref={end}/></div>;
+}
+
+function Composer({ placeholder, onSend, allowFiles, busy }:{ placeholder:string; onSend:(text:string, file:File|null)=>Promise<boolean>; allowFiles:boolean; busy:boolean }) {
+  const [text, setText] = useState(''); const [file, setFile] = useState<File|null>(null); const [preview, setPreview] = useState('');
+  const [error, setError] = useState(''); const input = useRef<HTMLInputElement>(null); const area = useRef<HTMLTextAreaElement>(null);
+  const desktop = useMemo(() => typeof matchMedia !== 'undefined' && matchMedia('(pointer: fine)').matches, []);
+  useEffect(() => { if (!file || !file.type.startsWith('image/')) { setPreview(''); return; } const u = URL.createObjectURL(file); setPreview(u); return () => URL.revokeObjectURL(u); }, [file]);
+  useEffect(() => { const a = area.current; if (a) { a.style.height = 'auto'; a.style.height = Math.min(a.scrollHeight, 140) + 'px'; } }, [text]);
+  function pick(f:File|null) {
+    setError('');
+    if (!f) return;
+    if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(f.type)) { setError('Only JPEG, PNG, WebP and PDF files can be shared.'); return; }
+    if (f.size > 5 * 1024 * 1024) { setError('That file is over 5 MB.'); return; }
+    setFile(f);
+  }
+  function clear() { setFile(null); if (input.current) input.current.value = ''; }
+  async function submit() {
+    if (busy || (!text.trim() && !file)) return;
+    if (await onSend(text, file)) { setText(''); clear(); }
+  }
+  return <div className="composer">
+    {error && <p className="inline-error">{error}</p>}
+    {file && <div className="attach-preview">{preview ? <img src={preview} alt=""/> : <span className="pdf"><Icon name="doc"/></span>}
+      <span>{file.name}<small>{Math.ceil(file.size / 1024)} KB</small></span>
+      <button type="button" className="icon-btn" onClick={clear} aria-label="Remove file"><Icon name="close" size={18}/></button></div>}
+    <form onSubmit={e => { e.preventDefault(); submit(); }}>
+      <div className="input-pill">
+        <textarea ref={area} rows={1} value={text} onChange={e => setText(e.target.value)} placeholder={placeholder} maxLength={4000} aria-label={placeholder}
+          onKeyDown={e => { if (desktop && e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }}/>
+        {allowFiles && <label className="clip" aria-label="Attach a photo or PDF"><Icon name="clip"/>
+          <input ref={input} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={e => pick(e.target.files?.[0] || null)}/></label>}
+      </div>
+      <button className="send-btn" disabled={busy || (!text.trim() && !file)} aria-label="Send"><Icon name="send" filled size={20}/></button>
+    </form>
+  </div>;
+}
+
+/* ---------- Signed-out page ---------- */
 function Landing({ children }:{ children:React.ReactNode }) {
-  return <>
+  return <div className="landing">
     <SiteHeader/>
-    <main id="main" className="landing">
-      <section className="hero">
-        <div className="hero-copy">
-          <p className="eyebrow light">Diaspora Wealth Network · Community</p>
-          <h1>Find your people.<br/><em>Build your next chapter.</em></h1>
-          <p className="lede">Join free conversations with immigrants, diaspora professionals and entrepreneurs, led by Dr. Hauwa. DWN members also get exclusive premium channels.</p>
-          <ul className="perks">
-            <li><b>✓</b> Free channels for questions, introductions and opportunities</li>
-            <li><b>✓</b> A welcome from Dr. Hauwa and a clear place to start</li>
-            <li><b>✓</b> No password. Private and hidden from search engines</li>
+    <main>
+      <section className="intro">
+        <div className="intro-copy">
+          <p className="kicker">Diaspora Wealth Network</p>
+          <h1>The DWN community</h1>
+          <p className="lead">A private place to ask questions, share what you are learning and meet immigrants, diaspora professionals and entrepreneurs. Led by Dr. Hauwa.</p>
+          <ul className="points">
+            <li><Icon name="check" size={18}/>Free channels for introductions, questions and opportunities</li>
+            <li><Icon name="check" size={18}/>Members-only channels for DWN members</li>
+            <li><Icon name="check" size={18}/>Message the admin team privately, any time</li>
+            <li><Icon name="check" size={18}/>No password, works like an app on your phone</li>
           </ul>
-          <div className="founder"><img src="/dr-hauwa-480.webp" alt="" width="52" height="52"/><span><b>Dr. Hauwa, PhD</b><br/>Founder, Diaspora Wealth Network</span></div>
         </div>
-        <div className="auth-card">{children}</div>
+        <div className="signin">{children}</div>
       </section>
-      <section className="inside">
-        <p className="eyebrow">Inside the community</p>
-        <h2>Six channels, one supportive space</h2>
-        <div className="channel-grid">
-          {[['Welcome', 'Introduce yourself and find your way around.', 'free'], ['General', 'Questions, introductions and community discussion.', 'free'],
-            ['Opportunities', 'Useful opportunities and learning resources.', 'free'], ['Digital Income', 'Member discussions about digital income skills.', 'premium'],
-            ['AI & Business', 'Practical AI and business workflows.', 'premium'], ['Real Estate', 'Property education and discussion.', 'premium']]
-            .map(([name, description, tier]) => <div key={name} className={'channel-card ' + tier}>
-              <span className="tier">{tier === 'free' ? 'Free' : '✦ DWN members'}</span><strong># {name}</strong><p>{description}</p></div>)}
+      <section className="block">
+        <h2>Channels</h2>
+        <div className="list-card">
+          {[['Welcome', 'Introduce yourself', false], ['General', 'Questions and discussion', false], ['Opportunities', 'Checked opportunities and resources', false],
+            ['Digital Income', 'For DWN members', true], ['AI & Business', 'For DWN members', true], ['Real Estate', 'For DWN members', true]]
+            .map(([n, d, locked]) => <div className="row" key={String(n)}>
+              <span className={'channel-avatar' + (locked ? ' locked' : '')}>{locked ? <Icon name="lock" size={18}/> : String(n)[0]}</span>
+              <span className="row-text"><strong>{n}</strong><small>{d}</small></span>
+              {!locked && <span className="tag">Free</span>}</div>)}
         </div>
       </section>
-      <section className="letter-section"><WelcomeLetter/></section>
-      <GrowLinks/>
-      <FaqSection/>
+      <section className="block">
+        <h2>A note from Dr. Hauwa</h2>
+        <article className="note"><header><img src="/dr-hauwa-480.webp" alt="" width="48" height="48"/><span><strong>Dr. Hauwa Christiana Amiebenomo, PhD</strong><small>Founder, Diaspora Wealth Network</small></span></header>
+          {LETTER.map(p => <p key={p.slice(0, 16)}>{p}</p>)}</article>
+      </section>
+      <section className="block"><h2>Questions</h2><Faq/></section>
     </main>
     <SiteFooter/>
-  </>;
+  </div>;
 }
 
 /* ---------- App ---------- */
 function App() {
-  const [member, setMember] = useState<Member|null>(null); const [premium, setPremium] = useState(false);
-  const [loading, setLoading] = useState(true); const [notice, setNotice] = useState(''); const [error, setError] = useState('');
-  const [email, setEmail] = useState(''); const [displayName, setDisplayName] = useState('');
+  const [member, setMember] = useState<Member|null>(null); const [premium, setPremium] = useState(false); const [loading, setLoading] = useState(true);
+  const [toast, setToast] = useState<{ text:string; error?:boolean }|null>(null);
+  const [email, setEmail] = useState(''); const [displayName, setDisplayName] = useState(''); const [sent, setSent] = useState('');
+  const [signinError, setSigninError] = useState('');
   const [turnstileToken, setTurnstileToken] = useState(''); const [resetNonce, setResetNonce] = useState(0);
-  const [channels, setChannels] = useState<Channel[]>([]); const [channel, setChannel] = useState(''); const [view, setView] = useState<View>('home');
-  const [messages, setMessages] = useState<Message[]>([]); const [thread, setThread] = useState<Message|null>(null);
-  const [replies, setReplies] = useState<Message[]>([]); const [draft, setDraft] = useState(''); const [replyDraft, setReplyDraft] = useState('');
-  const [file, setFile] = useState<File|null>(null); const [preview, setPreview] = useState(''); const fileInput = useRef<HTMLInputElement>(null);
-  const [sidebar, setSidebar] = useState(false); const [panel, setPanel] = useState<'none'|'search'|'notifications'|'profile'|'onboarding'>('none');
-  const [lightbox, setLightbox] = useState<Attachment|null>(null);
-  const [query, setQuery] = useState(''); const [searchResults, setSearchResults] = useState<Array<Message & { slug:string; channel_name:string }>>([]);
-  const [notifications, setNotifications] = useState<Notice[]>([]); const [content, setContent] = useState<Content[]>([]);
-  const [busy, setBusy] = useState(false);
-  const bottom = useRef<HTMLDivElement>(null);
+  const [tab, setTab] = useState<Tab>('home');
+  const [channels, setChannels] = useState<Channel[]>([]); const [locked, setLocked] = useState<Locked[]>([]); const [adminCount, setAdminCount] = useState(0);
+  const [channel, setChannel] = useState<string|null>(null); const [messages, setMessages] = useState<Message[]>([]);
+  const [thread, setThread] = useState<Message|null>(null); const [replies, setReplies] = useState<Message[]>([]);
+  const [adminMessages, setAdminMessages] = useState<Message[]>([]); const [admins, setAdmins] = useState<{ display_name:string; avatar:string }[]>([]);
+  const [inbox, setInbox] = useState<Thread[]>([]); const [inboxMember, setInboxMember] = useState<string|null>(null);
+  const [inboxInfo, setInboxInfo] = useState<{ display_name:string; avatar:string; bio:string }|null>(null);
+  const [notes, setNotes] = useState<Notice[]>([]);
+  const [action, setAction] = useState<Message|null>(null); const [photo, setPhoto] = useState<Attachment|null>(null);
+  const [profile, setProfile] = useState<'none'|'first'|'edit'>('none'); const [lockedSheet, setLockedSheet] = useState<Locked|null>(null);
+  const [searching, setSearching] = useState(false); const [query, setQuery] = useState(''); const [results, setResults] = useState<Array<Message & { slug:string; channel_name:string }>>([]);
+  const [letterOpen, setLetterOpen] = useState(false); const [busy, setBusy] = useState(false);
   const needsCheck = Boolean(import.meta.env.VITE_TURNSTILE_SITE_KEY);
+  const isAdmin = member?.role === 'admin';
+  const say = (text:string, error = false) => { setToast({ text, error }); window.setTimeout(() => setToast(t => t?.text === text ? null : t), 3500); };
 
   const refreshMe = useCallback(async () => {
-    try { const data = await api<{ user:Member; premium:boolean }>('me'); setMember(data.user); setPremium(data.premium); }
+    try { const d = await api<{ user:Member; premium:boolean }>('me'); setMember(d.user); setPremium(d.premium); }
     catch { setMember(null); } finally { setLoading(false); }
   }, []);
   useEffect(() => {
     const hash = location.hash.match(/^#token=([0-9a-f]{64})$/);
     if (!hash) { refreshMe(); return; }
     history.replaceState(null, '', location.pathname + location.search);
-    send<{ ok:boolean }>('auth/consume', { token:hash[1] }).then(() => refreshMe())
-      .catch(e => { setError(e.message); setLoading(false); });
+    send('auth/consume', { token:hash[1] }).then(() => refreshMe()).catch(e => { setSigninError(e.message); setLoading(false); });
   }, [refreshMe]);
-  // Profile pop-up the first time a member arrives (skipping hides it for this visit only).
   useEffect(() => {
-    let skipped = false; try { skipped = sessionStorage.getItem('dwn-onboarding-skipped') === '1'; } catch { /* optional */ }
-    if (member && !member.onboarded && !skipped) setPanel(current => current === 'none' ? 'onboarding' : current);
+    let skipped = false; try { skipped = sessionStorage.getItem('dwn-profile-later') === '1'; } catch { /* optional */ }
+    if (member && !member.onboarded && !skipped) setProfile(p => p === 'none' ? 'first' : p);
   }, [member]);
 
   const refreshChannels = useCallback(async () => {
     if (!member) return;
-    const data = await api<{ channels:Channel[]; premium:boolean }>('channels');
-    setChannels(data.channels); setPremium(data.premium);
-    setChannel(current => data.channels.some(c => c.slug === current) ? current : data.channels[0]?.slug || '');
+    const d = await api<{ channels:Channel[]; locked:Locked[]; premium:boolean; adminUnread:number }>('channels');
+    setChannels(d.channels); setLocked(d.locked || []); setPremium(d.premium); setAdminCount(d.adminUnread || 0);
   }, [member]);
   const refreshMessages = useCallback(async () => {
     if (!channel) return;
-    const data = await api<{ messages:Message[] }>('channels/' + encodeURIComponent(channel) + '/messages'); setMessages(data.messages);
+    const d = await api<{ messages:Message[] }>('channels/' + encodeURIComponent(channel) + '/messages'); setMessages(d.messages);
   }, [channel]);
-  const refreshNotices = useCallback(async () => {
+  const refreshNotes = useCallback(async () => { if (member) setNotes((await api<{ notifications:Notice[] }>('notifications')).notifications); }, [member]);
+  const refreshAdmin = useCallback(async () => {
     if (!member) return;
-    const [n, c] = await Promise.all([api<{ notifications:Notice[] }>('notifications'), api<{ content:Content[] }>('content')]);
-    setNotifications(n.notifications); setContent(c.content);
-  }, [member]);
-  useEffect(() => { if (member) { refreshChannels().catch(e => setError(e.message)); refreshNotices().catch(() => {}); } }, [member, refreshChannels, refreshNotices]);
+    if (member.role === 'admin') {
+      if (inboxMember) { const d = await api<{ member:{ display_name:string; avatar:string; bio:string }; messages:Message[] }>('admin-inbox/' + inboxMember); setInboxInfo(d.member); setAdminMessages(d.messages); }
+      else setInbox((await api<{ threads:Thread[] }>('admin-inbox')).threads);
+    } else { const d = await api<{ messages:Message[]; admins:{ display_name:string; avatar:string }[] }>('admin-chat'); setAdminMessages(d.messages); setAdmins(d.admins); }
+  }, [member, inboxMember]);
+
+  useEffect(() => { if (member) { refreshChannels().catch(e => say(e.message, true)); refreshNotes().catch(() => {}); } }, [member, refreshChannels, refreshNotes]);
   useEffect(() => {
-    if (!channel || view !== 'channel') return;
-    refreshMessages().catch(e => setError(e.message));
-    send('channels/' + encodeURIComponent(channel) + '/read', {}).catch(() => {});
+    if (!channel) return;
+    setMessages([]); refreshMessages().catch(e => say(e.message, true));
+    send('channels/' + encodeURIComponent(channel) + '/read', {}).then(() => refreshChannels()).catch(() => {});
     send('metrics', { kind:'channel_open', channel }).catch(() => {});
-  }, [channel, view, refreshMessages]);
-  useEffect(() => { bottom.current?.scrollIntoView({ block:'end' }); }, [messages.length, channel, view]);
+  }, [channel, refreshMessages, refreshChannels]);
+  useEffect(() => { if (tab === 'admins') refreshAdmin().then(() => refreshChannels()).catch(e => say(e.message, true)); }, [tab, inboxMember, refreshAdmin, refreshChannels]);
   useEffect(() => {
     if (!member) return;
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === 'visible') { refreshChannels().catch(() => {}); if (view === 'channel') refreshMessages().catch(() => {}); refreshNotices().catch(() => {}); }
-    }, 15000);
-    return () => clearInterval(timer);
-  }, [member, view, refreshChannels, refreshMessages, refreshNotices]);
+    const t = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      refreshChannels().catch(() => {}); refreshNotes().catch(() => {});
+      if (channel) refreshMessages().catch(() => {});
+      if (tab === 'admins') refreshAdmin().catch(() => {});
+    }, 12000);
+    return () => clearInterval(t);
+  }, [member, channel, tab, refreshChannels, refreshNotes, refreshMessages, refreshAdmin]);
   useEffect(() => {
-    if (!member) return;
-    const track = (event:MouseEvent) => {
-      if ((event.target as HTMLElement).closest(`a[href="${MEMBERSHIP}"]`)) send('metrics', { kind:'upgrade_click' }).catch(() => {});
-    };
-    document.addEventListener('click', track); return () => document.removeEventListener('click', track);
-  }, [member]);
-  useEffect(() => {
-    if (!member || !channel || view !== 'channel') return;
-    let closed = false; let socket:WebSocket|undefined; let retry:number|undefined; let delay = 1000; let ping:number|undefined;
+    if (!member || !channel) return;
+    let closed = false, socket:WebSocket|undefined, retry:number|undefined, ping:number|undefined, delay = 1000;
     const connect = () => {
       if (closed) return;
-      const scheme = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      socket = new WebSocket(`${scheme}//${location.host}/api/community/channels/${encodeURIComponent(channel)}/live`);
+      socket = new WebSocket(`${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}/api/community/channels/${encodeURIComponent(channel)}/live`);
       socket.onopen = () => { delay = 1000; ping = window.setInterval(() => { if (socket?.readyState === WebSocket.OPEN) socket.send('ping'); }, 30000); };
-      socket.onmessage = event => {
-        if (event.data === 'pong') return;
-        try { const data = JSON.parse(event.data); if (data.type === 'changed') { refreshMessages().catch(() => {}); refreshChannels().catch(() => {}); } }
-        catch { /* Ignore invalid relay events. */ }
-      };
+      socket.onmessage = ev => { if (ev.data === 'pong') return; try { if (JSON.parse(ev.data).type === 'changed') refreshMessages().catch(() => {}); } catch { /* ignore */ } };
       socket.onclose = () => { if (ping) clearInterval(ping); if (!closed) { retry = window.setTimeout(connect, delay); delay = Math.min(delay * 2, 30000); } };
     };
     connect();
     return () => { closed = true; if (retry) clearTimeout(retry); if (ping) clearInterval(ping); socket?.close(); };
-  }, [member, channel, view, refreshMessages, refreshChannels]);
+  }, [member, channel, refreshMessages]);
   useEffect(() => {
-    if (!thread) return;
-    api<{ messages:Message[] }>('channels/' + encodeURIComponent(channel) + '/messages?parent=' + thread.id).then(d => setReplies(d.messages)).catch(e => setError(e.message));
+    if (!thread || !channel) return;
+    api<{ messages:Message[] }>('channels/' + encodeURIComponent(channel) + '/messages?parent=' + thread.id).then(d => setReplies(d.messages)).catch(e => say(e.message, true));
   }, [thread, channel]);
   useEffect(() => {
-    if (!file || !file.type.startsWith('image/')) { setPreview(''); return; }
-    const url = URL.createObjectURL(file); setPreview(url); return () => URL.revokeObjectURL(url);
-  }, [file]);
+    if (!member) return;
+    const track = (e:MouseEvent) => { if ((e.target as HTMLElement).closest(`a[href="${MEMBERSHIP}"]`)) send('metrics', { kind:'upgrade_click' }).catch(() => {}); };
+    document.addEventListener('click', track); return () => document.removeEventListener('click', track);
+  }, [member]);
 
   async function signIn(e:React.FormEvent) {
     e.preventDefault();
-    if (needsCheck && !turnstileToken) { setError('Tick the security check box first.'); return; }
-    setBusy(true); setError(''); setNotice('');
+    if (needsCheck && !turnstileToken) { setSigninError('Tick the security check first.'); return; }
+    setBusy(true); setSigninError(''); setSent('');
     const website = new FormData(e.currentTarget as HTMLFormElement).get('website');
-    // The Cloudflare token works once. Keep it when the server rejected the form before using it
-    // (for example a missing display name), so the visitor only fixes the field instead of re-ticking the box.
     let reset = true;
     try {
-      const response = await fetch('/api/community/auth/request', { method:'POST', credentials:'same-origin', cache:'no-store',
-        headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ email, displayName, turnstileToken, website }) });
-      const data = await response.json().catch(() => ({}));
-      if (response.ok) setNotice(data.message);
-      else { setError(data.error || `Request failed (${response.status})`); reset = response.headers.get('X-Check-Used') === '1' || response.status >= 500; }
-    } catch { setError('Network problem. Please try again.'); }
+      const r = await fetch('/api/community/auth/request', { method:'POST', credentials:'same-origin', cache:'no-store', headers:{ 'Content-Type':'application/json' },
+        body:JSON.stringify({ email, displayName, turnstileToken, website }) });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) setSent(email);
+      // The Cloudflare token works once; keep it when the server rejected the form before using it.
+      else { setSigninError(d.error || `Request failed (${r.status})`); reset = r.headers.get('X-Check-Used') === '1' || r.status >= 500; }
+    } catch { setSigninError('Network problem. Try again.'); }
     finally { setBusy(false); if (reset) { setTurnstileToken(''); setResetNonce(n => n + 1); } }
   }
-  function pickFile(next:File|null) {
-    setError('');
-    if (!next) { setFile(null); return; }
-    if (!['image/jpeg', 'image/png', 'image/webp', 'application/pdf'].includes(next.type)) { setError('Only JPEG, PNG, WebP and PDF files are allowed.'); return; }
-    if (next.size > 5 * 1024 * 1024) { setError('That file is over 5 MB. Please choose a smaller one.'); return; }
-    setFile(next);
-  }
-  function clearFile() { setFile(null); if (fileInput.current) fileInput.current.value = ''; }
-  async function post(body:string, parentId?:string) {
-    const withFile = !!file && !parentId;
-    if (!body.trim() && !withFile) return;
-    setBusy(true); setError('');
+  async function postChannel(text:string, file:File|null, parentId?:string) {
+    if (!channel) return false;
+    setBusy(true);
     try {
       const attachmentIds:string[] = [];
-      if (withFile && file) {
-        const response = await fetch('/api/community/channels/' + encodeURIComponent(channel) + '/attachments', {
-          method:'POST', credentials:'same-origin', headers:{ 'Content-Type':file.type, 'X-Filename':file.name }, body:file });
-        const upload = await response.json().catch(() => ({}));
-        if (!response.ok) throw new Error(upload.error || 'Upload failed. Please try again.');
-        attachmentIds.push(upload.attachment.id);
+      if (file && !parentId) {
+        const r = await fetch('/api/community/channels/' + encodeURIComponent(channel) + '/attachments', { method:'POST', credentials:'same-origin',
+          headers:{ 'Content-Type':file.type, 'X-Filename':file.name }, body:file });
+        const up = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(up.error || 'Upload failed. Try again.');
+        attachmentIds.push(up.attachment.id);
       }
-      await send('channels/' + encodeURIComponent(channel) + '/messages', { body, clientId:crypto.randomUUID(), parentId, attachmentIds });
-      if (withFile) clearFile();
-      if (parentId) {
-        setReplyDraft('');
-        const d = await api<{ messages:Message[] }>('channels/' + encodeURIComponent(channel) + '/messages?parent=' + parentId); setReplies(d.messages);
-      } else { setDraft(''); await refreshMessages(); }
-    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+      await send('channels/' + encodeURIComponent(channel) + '/messages', { body:text, clientId:crypto.randomUUID(), parentId, attachmentIds });
+      if (parentId) setReplies((await api<{ messages:Message[] }>('channels/' + encodeURIComponent(channel) + '/messages?parent=' + parentId)).messages);
+      await refreshMessages();
+      return true;
+    } catch (e) { say((e as Error).message, true); return false; } finally { setBusy(false); }
   }
-  async function react(message:Message, emoji:string) {
+  async function postAdmin(text:string) {
+    setBusy(true);
     try {
-      await send('messages/' + message.id + '/react', { emoji }); await refreshMessages();
-      if (thread) { const d = await api<{ messages:Message[] }>('channels/' + encodeURIComponent(channel) + '/messages?parent=' + thread.id); setReplies(d.messages); }
-    } catch (e) { setError((e as Error).message); }
+      await send(isAdmin && inboxMember ? 'admin-inbox/' + inboxMember : 'admin-chat', { body:text, clientId:crypto.randomUUID() });
+      await refreshAdmin(); return true;
+    } catch (e) { say((e as Error).message, true); return false; } finally { setBusy(false); }
   }
-  async function report(message:Message) {
-    const reason = prompt('Please explain the concern (at least 8 characters):'); if (!reason) return;
-    try { await send('messages/' + message.id + '/report', { reason }); setNotice('Report sent to the moderation team.'); } catch (e) { setError((e as Error).message); }
+  async function react(m:Message, emoji:string) {
+    setAction(null);
+    try { await send('messages/' + m.id + '/react', { emoji }); await refreshMessages();
+      if (thread) setReplies((await api<{ messages:Message[] }>('channels/' + encodeURIComponent(channel!) + '/messages?parent=' + thread.id)).messages); }
+    catch (e) { say((e as Error).message, true); }
   }
-  async function search() {
-    try { const d = await api<{ results:Array<Message & { slug:string; channel_name:string }> }>('search?q=' + encodeURIComponent(query)); setSearchResults(d.results); }
-    catch (e) { setError((e as Error).message); }
+  async function report(m:Message) {
+    setAction(null);
+    const reason = prompt('What is the concern? (at least 8 characters)'); if (!reason) return;
+    try { await send('messages/' + m.id + '/report', { reason }); say('Report sent to the admins'); } catch (e) { say((e as Error).message, true); }
   }
-  async function logout() { await send('auth/logout', {}).catch(() => {}); setMember(null); setChannels([]); setMessages([]); setView('home'); }
-  function openChannel(slug:string) { setChannel(slug); setView('channel'); setSidebar(false); setThread(null); }
-  function closeOnboarding() { try { sessionStorage.setItem('dwn-onboarding-skipped', '1'); } catch { /* optional */ } setPanel('none'); }
-
-  function MessageView({ message }:{ message:Message }) {
-    return <article className="message">
-      <Avatar name={message.author_name} code={message.author_avatar} size={42}/>
-      <div className="message-content">
-        <div className="message-head"><strong title={message.author_bio || ''}>{message.author_name}</strong><time dateTime={message.created_at}>{time(message.created_at)}</time></div>
-        {message.body && <p>{message.body}</p>}
-        {message.attachments?.length > 0 && <div className="attachments">{message.attachments.map(a => a.content_type.startsWith('image/')
-          ? <button type="button" key={a.id} className="image-attachment" onClick={() => setLightbox(a)} aria-label={`Open image ${a.filename}`}>
-              <img src={'/api/community/attachments/' + a.id} alt={a.filename} loading="lazy"/></button>
-          : <a key={a.id} className="file-attachment" href={'/api/community/attachments/' + a.id} download>📄 {a.filename} <small>{Math.ceil(a.byte_size / 1024)} KB</small></a>)}</div>}
-        <div className="actions">
-          {message.reactions.map(r => <button key={r.emoji} className="reacted" onClick={() => react(message, r.emoji)} aria-label={`React ${r.emoji}`}>{r.emoji} {r.n}</button>)}
-          {['👍', '❤️', '👏', '🎉'].filter(e => !message.reactions.some(r => r.emoji === e)).map(e => <button key={e} onClick={() => react(message, e)} aria-label={`React ${e}`}>{e}</button>)}
-          {!message.parent_id && <button onClick={() => setThread(message)}>💬 Reply{message.replies ? ` · ${message.replies}` : ''}</button>}
-          <button onClick={() => report(message)}>Report</button>
-        </div>
-      </div>
-    </article>;
+  async function runSearch(e:React.FormEvent) {
+    e.preventDefault();
+    try { setResults((await api<{ results:Array<Message & { slug:string; channel_name:string }> }>('search?q=' + encodeURIComponent(query))).results); }
+    catch (err) { say((err as Error).message, true); }
+  }
+  async function logout() { await send('auth/logout', {}).catch(() => {}); setMember(null); setChannels([]); setChannel(null); setTab('home'); }
+  function go(next:Tab) { setTab(next); setChannel(null); setThread(null); setInboxMember(null); setSearching(false); }
+  function openChannel(slug:string) { setTab('chats'); setChannel(slug); setThread(null); setSearching(false); }
+  function openNote(n:Notice) {
+    if (!n.read_at) send('notifications/' + n.id + '/read', {}).then(() => refreshNotes()).catch(() => {});
+    if (n.kind.startsWith('admin')) go('admins'); else if (n.slug) openChannel(n.slug);
   }
 
-  if (loading) return <div className="loading-screen"><span className="spinner" aria-hidden="true"/>Opening the DWN community…</div>;
-
+  /* ----- signed out ----- */
+  if (loading) return <div className="boot"><span className="wordmark">DR. HAUWA</span><span className="spinner" aria-label="Loading"/></div>;
   if (!member) return <Landing>
-    <h2>Join the community</h2>
-    <p className="muted">Free to join. We email you a one-time sign-in link.</p>
-    {notice && <p className="notice success" role="status">✉️ {notice} Check your inbox (and spam folder).</p>}
-    {error && <p className="notice error" role="alert">{error}</p>}
-    <form onSubmit={signIn}>
-      <label>Email address<input type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com"/></label>
-      <label>Display name <small>(needed the first time you join)</small><input type="text" minLength={2} maxLength={60} autoComplete="name" value={displayName} onChange={e => setDisplayName(e.target.value)} placeholder="e.g. Amara Okafor"/></label>
-      <label className="sr-only">Website<input name="website" tabIndex={-1} autoComplete="off"/></label>
-      <TurnstileField onToken={setTurnstileToken} resetNonce={resetNonce}/>
-      <button className="primary big" disabled={busy || (needsCheck && !turnstileToken)}>{busy ? 'Sending…' : 'Email me a sign-in link'}</button>
-      {needsCheck && !turnstileToken && <p className="hint">Tick the security check box above to continue.</p>}
-    </form>
-    <p className="fine">No password needed. Your link is valid for 15 minutes. Joining does not opt you in to marketing email. <a href="/privacy-policy/">Privacy</a> · <a href="/terms/">Terms</a></p>
+    {sent ? <div className="sent"><span className="sent-icon"><Icon name="send" filled size={26}/></span><h2>Check your email</h2>
+      <p>We sent a sign-in link to <strong>{sent}</strong>. It works for 15 minutes. Check your spam folder if you do not see it.</p>
+      <button className="btn ghost" onClick={() => setSent('')}>Use a different email</button></div>
+    : <>
+      <h2>Join or sign in</h2>
+      <p className="muted">Free to join. We email you a one-time link.</p>
+      <form onSubmit={signIn}>
+        <label className="field"><span className="label">Email</span><input type="email" required autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com"/></label>
+        <label className="field"><span className="label">Display name <small>first time only</small></span><input type="text" minLength={2} maxLength={60} autoComplete="name" value={displayName} onChange={e => setDisplayName(e.target.value)} placeholder="Amara Okafor"/></label>
+        <label className="sr-only">Website<input name="website" tabIndex={-1} autoComplete="off"/></label>
+        <TurnstileField onToken={setTurnstileToken} resetNonce={resetNonce}/>
+        {signinError && <p className="inline-error" role="alert">{signinError}</p>}
+        <button className="btn primary wide" disabled={busy || (needsCheck && !turnstileToken)}>{busy ? 'Sending…' : 'Email me a sign-in link'}</button>
+        {needsCheck && !turnstileToken && <p className="hint">Tick the security check above to continue.</p>}
+      </form>
+      <p className="fine">No password. Joining does not sign you up for marketing email. <a href="/privacy-policy/">Privacy</a> · <a href="/terms/">Terms</a></p>
+    </>}
   </Landing>;
 
-  const selected = channels.find(c => c.slug === channel);
-  const unread = notifications.filter(n => !n.read_at).length;
+  /* ----- signed in ----- */
+  const current = channels.find(c => c.slug === channel);
+  const chatUnread = channels.reduce((n, c) => n + c.unread, 0);
+  const noteUnread = notes.filter(n => !n.read_at).length;
+  const first = member.displayName.split(' ')[0];
   const steps = [
-    { done: member.onboarded, label: 'Complete your profile', action: () => setPanel('profile') },
-    { done: false, label: 'Introduce yourself in #Welcome', action: () => openChannel('welcome') },
-    { done: false, label: `Reserve the free training (${NEXT_TRAINING})`, href: TRAINING },
-    { done: false, label: 'Explore the AI training guide', href: '/ai-training/' },
+    { done:member.onboarded, label:'Set up your profile', run:() => setProfile('edit') },
+    { done:channels.find(c => c.slug === 'welcome')?.last?.author === member.displayName, label:'Introduce yourself in Welcome', run:() => openChannel('welcome') },
+    { done:false, label:'Save your seat for the free training', href:TRAINING },
+    { done:adminMessages.some(m => m.author_id === member.id), label:'Say hello to the admins', run:() => go('admins') },
   ];
+  const doneCount = steps.filter(s => s.done).length;
+  const tabs:[Tab, string, string, number][] = [
+    ['home', 'Home', 'home', 0], ['chats', 'Chats', 'chat', chatUnread], ['admins', isAdmin ? 'Inbox' : 'Admins', 'shield', adminCount],
+    ['activity', 'Activity', 'bell', noteUnread], ['you', 'You', 'user', 0]];
+  const inConversation = (tab === 'chats' && !!channel) || (tab === 'admins' && (!isAdmin || !!inboxMember)) || searching;
 
-  return <>
-    <a href="#conversation" className="skip">Skip to messages</a>
-    <SiteHeader member={member} premium={premium} onProfile={() => setPanel('profile')} onLogout={logout}/>
-    <div className="shell">
-      <aside className={'sidebar ' + (sidebar ? 'open' : '')} aria-label="Community channels">
-        <div className="side-title"><strong>DWN Community</strong>{premium ? <span className="badge gold">✦ Member</span> : <span className="badge">Free</span>}</div>
-        <button className={'channel ' + (view === 'home' ? 'active' : '')} onClick={() => { setView('home'); setSidebar(false); }}><span>🏠 Start here</span></button>
-        <h2>Channels</h2>
-        {channels.filter(c => c.tier === 'free').map(c => <button key={c.id} className={'channel ' + (view === 'channel' && channel === c.slug ? 'active' : '')} onClick={() => openChannel(c.slug)}>
-          <span># {c.name}</span>{c.unread > 0 && <small>{c.unread}</small>}</button>)}
-        <h2>DWN Premium</h2>
-        {channels.filter(c => c.tier === 'premium').map(c => <button key={c.id} className={'channel ' + (view === 'channel' && channel === c.slug ? 'active' : '')} onClick={() => openChannel(c.slug)}>
-          <span>✦ {c.name}</span>{c.unread > 0 && <small>{c.unread}</small>}</button>)}
-        {!premium && <>{['Digital Income', 'AI & Business', 'Real Estate'].map(name => <a key={name} className="channel locked" href={MEMBERSHIP} target="_blank" rel="noreferrer" data-offer-id="dwn-membership" data-cta="community_locked_channel"><span>🔒 {name}</span></a>)}
-          <a className="side-upgrade" href={MEMBERSHIP} target="_blank" rel="noreferrer" data-offer-id="dwn-membership" data-cta="community_upgrade">Unlock premium with DWN ↗</a></>}
-        <div className="side-bottom">
-          <button className="channel" onClick={() => setPanel('search')}>🔍 Search</button>
-          <button className="channel" onClick={() => setPanel('notifications')}>🔔 Notifications{unread ? <small>{unread}</small> : null}</button>
-        </div>
-      </aside>
-      {sidebar && <div className="scrim" onClick={() => setSidebar(false)} aria-hidden="true"/>}
-
-      <main className="main" id="conversation">
-        <header className="top">
-          <button className="mobile-toggle" onClick={() => setSidebar(!sidebar)} aria-label="Show channels">☰</button>
-          <div className="top-title"><h1>{view === 'home' ? 'Start here' : <># {selected?.name || 'Community'}</>}</h1>
-            <p>{view === 'home' ? `Welcome, ${member.displayName.split(' ')[0]}` : selected?.description}</p></div>
-          <button className="icon-button" onClick={() => setPanel('search')} aria-label="Search">🔍</button>
-          <button className="icon-button" onClick={() => setPanel('notifications')} aria-label="Notifications">🔔{unread ? <small>{unread}</small> : null}</button>
-        </header>
-        {error && <p className="notice error floating" role="alert">{error} <button className="link" onClick={() => setError('')}>Dismiss</button></p>}
-        {notice && <p className="notice success floating" role="status">{notice} <button className="link" onClick={() => setNotice('')}>Dismiss</button></p>}
-
-        {view === 'home' ? <div className="home">
-          <section className="home-hero">
-            <div><p className="eyebrow light">You are in</p><h2>Welcome to DWN, {member.displayName.split(' ')[0]} 👋</h2>
-              <p>This is your home in the community. Read Dr. Hauwa’s note, finish the checklist, then jump into the conversation.</p>
-              <button className="accent" onClick={() => openChannel('welcome')}>Say hello in #Welcome →</button></div>
-            <Avatar name={member.displayName} code={member.avatar} size={96}/>
-          </section>
-          <div className="home-grid">
-            <WelcomeLetter compact/>
-            <section className="checklist" aria-labelledby="checklist-title">
-              <h2 id="checklist-title">Your first steps</h2>
-              <ol>{steps.map(step => <li key={step.label} className={step.done ? 'done' : ''}>
-                <span className="tick" aria-hidden="true">{step.done ? '✓' : ''}</span>
-                {step.href ? <a href={step.href} target={step.href.startsWith('http') ? '_blank' : undefined} rel="noreferrer">{step.label}</a>
-                  : <button className="link" onClick={step.action}>{step.label}</button>}
-              </li>)}</ol>
-              {content.length > 0 && <><h3>What’s happening</h3>{content.slice(0, 3).map(c => <article key={c.id} className="card">
-                <strong>{c.title}</strong><small> · {c.kind}</small><p>{c.body}</p>{c.url && <a href={c.url} target="_blank" rel="noreferrer">Open ↗</a>}</article>)}</>}
-            </section>
-          </div>
-          <GrowLinks premium={premium}/>
-          <FaqSection/>
-          <SiteFooter/>
-        </div> : <>
-          <div className="conversation">
-            <div className="pinned"><img src="/dr-hauwa-480.webp" alt="" width="40" height="40"/>
-              <div><span className="pin-label">📌 Pinned by Dr. Hauwa</span><p>{CHANNEL_PINS[channel] || selected?.description}</p></div></div>
-            {messages.length ? messages.map(m => <MessageView key={m.id} message={m}/>)
-              : <div className="empty"><span>💬</span><strong>No messages yet</strong><p>Be the first to start the conversation in #{selected?.name}.</p></div>}
-            <div ref={bottom}/>
-          </div>
-          <form className="composer" onSubmit={e => { e.preventDefault(); post(draft); }}>
-            {file && <div className="file-chip">{preview ? <img src={preview} alt=""/> : <span className="pdf">PDF</span>}
-              <span>{file.name}<small>{Math.ceil(file.size / 1024)} KB</small></span>
-              <button type="button" onClick={clearFile} aria-label="Remove attachment">✕</button></div>}
-            <div className="composer-box">
-              <label className="attach" title="Attach image or PDF (5 MB max)"><span aria-hidden="true">📎</span><span className="sr-only">Attach image or PDF</span>
-                <input ref={fileInput} type="file" accept="image/jpeg,image/png,image/webp,application/pdf" onChange={e => pickFile(e.target.files?.[0] || null)}/></label>
-              <label htmlFor="message-input" className="sr-only">Message {selected?.name}</label>
-              <textarea id="message-input" value={draft} onChange={e => setDraft(e.target.value)} maxLength={4000} rows={1}
-                placeholder={`Message #${selected?.name || 'community'}`}
-                onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); post(draft); } }}/>
-              <button className="send" disabled={busy || (!draft.trim() && !file)} aria-label="Send">{busy ? '…' : '➤'}</button>
-            </div>
-            <small className="composer-note">Enter to send · Shift+Enter for a new line · Be respectful. Share knowledge, not guarantees.</small>
-          </form>
-        </>}
-      </main>
-
-      <aside className="right">
-        <div className="profile-card">
-          <Avatar name={member.displayName} code={member.avatar} size={64}/>
-          <strong>{member.displayName}</strong>
-          <p>{member.bio || 'Add a short bio so members know who you are.'}</p>
-          {member.interests.length > 0 && <div className="chips static">{member.interests.map(i => <span key={i}>{i}</span>)}</div>}
-          <button className="ghost small" onClick={() => setPanel('profile')}>Edit profile</button>
-        </div>
-        <a className="side-card" href={TRAINING} target="_blank" rel="noreferrer"><small>Free training</small><strong>{NEXT_TRAINING}</strong><span>{NEXT_TRAINING_TIMES}</span><em>Reserve ↗</em></a>
-        {!premium && <div className="upgrade"><p className="eyebrow light">DWN membership</p><h2>Go further with DWN</h2>
-          <p>Unlock the premium channels, mentorship and education across 18 income pathways.</p>
-          <a href={MEMBERSHIP} target="_blank" rel="noreferrer" data-offer-id="dwn-membership" data-cta="community_rail_membership">Become a member ↗</a></div>}
-        <a className="side-card" href={AWN} target="_blank" rel="noreferrer"><small>For Africa</small><strong>African Wealth Network</strong><span>Dr. Hauwa’s classroom for people in Africa.</span><em>Join AWN ↗</em></a>
-      </aside>
-    </div>
-
-    {lightbox && <div className="dialog-backdrop" role="presentation" onClick={() => setLightbox(null)}>
-      <div className="lightbox" role="dialog" aria-modal="true" aria-label={lightbox.filename} onClick={e => e.stopPropagation()}>
-        <img src={'/api/community/attachments/' + lightbox.id} alt={lightbox.filename}/>
-        <div><span>{lightbox.filename}</span><a href={'/api/community/attachments/' + lightbox.id} download>Download</a><button onClick={() => setLightbox(null)}>Close</button></div>
-      </div></div>}
-
-    {thread && <div className="dialog-backdrop" role="presentation" onClick={() => setThread(null)}>
-      <div className="dialog" role="dialog" aria-modal="true" aria-label="Thread replies" onClick={e => e.stopPropagation()}>
-        <header><h2>Thread</h2><button aria-label="Close thread" onClick={() => setThread(null)}>×</button></header>
-        <MessageView message={thread}/>{replies.map(r => <MessageView key={r.id} message={r}/>)}
-        <form className="reply" onSubmit={e => { e.preventDefault(); post(replyDraft, thread.id); }}>
-          <label>Reply<textarea value={replyDraft} onChange={e => setReplyDraft(e.target.value)} maxLength={4000}/></label>
-          <button className="primary" disabled={busy || !replyDraft.trim()}>Reply</button></form>
-      </div></div>}
-
-    {panel !== 'none' && <div className="dialog-backdrop" role="presentation" onClick={() => panel === 'onboarding' ? closeOnboarding() : setPanel('none')}>
-      <div className={'dialog' + (panel === 'onboarding' || panel === 'profile' ? ' wide' : '')} role="dialog" aria-modal="true" aria-label={panel} onClick={e => e.stopPropagation()}>
-        {panel !== 'onboarding' && <header><h2>{panel === 'search' ? 'Search community' : panel === 'notifications' ? 'Notifications' : 'Your profile'}</h2>
-          <button aria-label="Close" onClick={() => setPanel('none')}>×</button></header>}
-        {panel === 'search' && <><form className="search" onSubmit={e => { e.preventDefault(); search(); }}>
-          <label className="sr-only" htmlFor="search-input">Search messages</label>
-          <input id="search-input" value={query} onChange={e => setQuery(e.target.value)} minLength={2} placeholder="Search messages…" autoFocus/>
-          <button className="primary">Search</button></form>
-          <div className="search-results">{searchResults.map(r => <button key={r.id} onClick={() => { openChannel(r.slug); setPanel('none'); }}>
-            <Avatar name={r.author_name} code={r.author_avatar} size={32}/><span><strong>#{r.channel_name} · {r.author_name}</strong><p>{r.body}</p></span></button>)}</div></>}
-        {panel === 'notifications' && (notifications.length ? notifications.map(n => <article key={n.id} className="card"><strong>{n.text}</strong>
-          <small> · {time(n.created_at)}</small><div className="card-actions">
-          {!n.read_at && <button className="ghost small" onClick={async () => { await send('notifications/' + n.id + '/read', {}); refreshNotices(); }}>Mark read</button>}
-          {n.slug && <button className="ghost small" onClick={() => { openChannel(n.slug!); setPanel('none'); }}>Open channel</button>}</div></article>)
-          : <p className="muted">You are all caught up.</p>)}
-        {(panel === 'profile' || panel === 'onboarding') && <ProfileForm member={member} first={panel === 'onboarding'}
-          onSaved={() => { setPanel('none'); setNotice(panel === 'onboarding' ? 'Welcome! Your profile is ready.' : 'Profile saved.'); refreshMe(); }}
-          onSkip={() => panel === 'onboarding' ? closeOnboarding() : setPanel('none')}/>}
-      </div></div>}
+  function ChannelRow({ c }:{ c:Channel }) {
+    const preview = c.last ? `${c.last.author === member!.displayName ? 'You' : c.last.author.split(' ')[0]}: ${c.last.body || (c.last.files ? 'Photo' : '')}` : c.description;
+    return <button className={'row chat-row' + (channel === c.slug ? ' selected' : '') + (c.unread ? ' unread' : '')} onClick={() => openChannel(c.slug)}>
+      <span className={'channel-avatar' + (c.tier === 'premium' ? ' premium' : '')}>{c.name[0]}</span>
+      <span className="row-text"><span className="row-top"><strong>{c.name}</strong><time>{listTime(c.last?.at)}</time></span>
+        <span className="row-bottom"><small>{preview}</small>{c.unread > 0 && <b className="count">{c.unread}</b>}</span></span>
+    </button>;
+  }
+  const chatList = <>
+    <div className="list-label">Channels</div>
+    {channels.filter(c => c.tier === 'free').map(c => <ChannelRow key={c.id} c={c}/>)}
+    <div className="list-label">DWN members</div>
+    {channels.filter(c => c.tier === 'premium').map(c => <ChannelRow key={c.id} c={c}/>)}
+    {locked.map(l => <button key={l.slug} className="row chat-row locked" onClick={() => setLockedSheet(l)}>
+      <span className="channel-avatar locked"><Icon name="lock" size={18}/></span>
+      <span className="row-text"><span className="row-top"><strong>{l.name}</strong></span><span className="row-bottom"><small>For DWN members</small></span></span></button>)}
   </>;
+
+  function AppBar({ title, sub, back, right, avatar }:{ title:React.ReactNode; sub?:string; back?:()=>void; right?:React.ReactNode; avatar?:React.ReactNode }) {
+    return <header className="appbar">
+      {back && <button className="icon-btn back" onClick={back} aria-label="Back"><Icon name="back"/></button>}
+      {avatar}
+      <div className="appbar-title"><h1>{title}</h1>{sub && <p>{sub}</p>}</div>
+      {right}
+    </header>;
+  }
+  const searchButton = <button className="icon-btn" onClick={() => { setSearching(true); setResults([]); setQuery(''); }} aria-label="Search messages"><Icon name="search"/></button>;
+
+  let screen:React.ReactNode;
+  if (searching) screen = <section className="screen">
+    <AppBar title="Search" back={() => setSearching(false)}/>
+    <form className="search-bar" onSubmit={runSearch}><Icon name="search" size={18}/><input autoFocus value={query} onChange={e => setQuery(e.target.value)} placeholder="Search messages" minLength={2} aria-label="Search messages"/></form>
+    <div className="scroll">{results.map(r => <button key={r.id} className="row chat-row" onClick={() => openChannel(r.slug)}>
+      <Avatar name={r.author_name} code={r.author_avatar} size={44}/>
+      <span className="row-text"><span className="row-top"><strong>{r.author_name}</strong><time>{listTime(r.created_at)}</time></span>
+        <span className="row-bottom"><small>in {r.channel_name}: {r.body}</small></span></span></button>)}
+      {!results.length && <p className="empty-note">Search every channel you can see.</p>}</div>
+  </section>;
+  else if (tab === 'chats' && channel && current) screen = <section className="screen chat">
+    <AppBar title={current.name} sub={current.tier === 'premium' ? 'DWN members channel' : current.description} back={() => setChannel(null)}
+      avatar={<span className={'channel-avatar small' + (current.tier === 'premium' ? ' premium' : '')}>{current.name[0]}</span>} right={searchButton}/>
+    <div className="pinned"><Icon name="pin" size={16}/><span><strong>Dr. Hauwa</strong> {PINS[current.slug] || current.description}</span></div>
+    <div className="scroll wallpaper"><MessageList messages={messages} me={member.id} onOpen={setAction} onImage={setPhoto} onThread={setThread}
+      empty={<><strong>No messages yet</strong><p>Start the conversation in {current.name}.</p></>}/></div>
+    <Composer placeholder={`Message ${current.name}`} onSend={(t, f) => postChannel(t, f)} allowFiles busy={busy}/>
+  </section>;
+  else if (tab === 'chats') screen = <section className="screen">
+    <AppBar title="Chats" right={searchButton}/>
+    <div className="scroll">{chatList}</div>
+  </section>;
+  else if (tab === 'admins' && isAdmin && !inboxMember) screen = <section className="screen">
+    <AppBar title="Admin inbox" sub="Private messages from members"/>
+    <div className="scroll">
+      {inbox.map(t => <button key={t.member_id} className={'row chat-row' + (t.unread ? ' unread' : '')} onClick={() => setInboxMember(t.member_id)}>
+        <Avatar name={t.display_name} code={t.avatar} size={48}/>
+        <span className="row-text"><span className="row-top"><strong>{t.display_name}</strong><time>{listTime(t.last_at)}</time></span>
+          <span className="row-bottom"><small>{t.last_role === 'admin' ? 'Admin: ' : ''}{t.last_body}</small>{t.unread > 0 && <b className="count">{t.unread}</b>}</span></span></button>)}
+      {!inbox.length && <p className="empty-note">When a member messages the admins, the conversation appears here.</p>}
+    </div>
+  </section>;
+  else if (tab === 'admins') {
+    const title = isAdmin ? inboxInfo?.display_name || 'Member' : 'DWN admin team';
+    screen = <section className="screen chat">
+      <AppBar title={title} sub={isAdmin ? 'Private conversation' : 'Private: only you and the admins'} back={isAdmin ? () => setInboxMember(null) : () => go('home')}
+        avatar={isAdmin ? <Avatar name={title} code={inboxInfo?.avatar} size={36}/> : <span className="team-avatar"><Icon name="shield" filled size={18}/></span>}/>
+      {!isAdmin && <div className="pinned private"><Icon name="lock" size={16}/><span>Ask about membership, access or anything you prefer not to post in a channel. Admins: {admins.map(a => a.display_name).join(', ') || 'the DWN team'}.</span></div>}
+      {isAdmin && inboxInfo?.bio && <div className="pinned"><Icon name="user" size={16}/><span>{inboxInfo.bio}</span></div>}
+      <div className="scroll wallpaper"><MessageList messages={adminMessages} me={member.id} onImage={setPhoto}
+        empty={<><strong>{isAdmin ? 'No messages' : 'Message the admins'}</strong><p>{isAdmin ? 'This conversation is empty.' : 'Your messages here are private. The admin team will reply in this chat.'}</p></>}/></div>
+      <Composer placeholder={isAdmin ? 'Reply privately' : 'Message the admins'} onSend={t => postAdmin(t)} allowFiles={false} busy={busy}/>
+    </section>;
+  }
+  else if (tab === 'activity') screen = <section className="screen">
+    <AppBar title="Activity"/>
+    <div className="scroll">{notes.map(n => <button key={n.id} className={'row note-row' + (n.read_at ? '' : ' unread')} onClick={() => openNote(n)}>
+      <span className="note-icon"><Icon name={n.kind.startsWith('admin') ? 'shield' : 'chat'} size={20}/></span>
+      <span className="row-text"><span>{n.text}</span><small>{listTime(n.created_at)}</small></span>{!n.read_at && <i className="dot" aria-label="Unread"/>}</button>)}
+      {!notes.length && <p className="empty-note">Mentions and replies from the admins show up here.</p>}</div>
+  </section>;
+  else if (tab === 'you') screen = <section className="screen">
+    <AppBar title="You"/>
+    <div className="scroll">
+      <div className="me-card"><Avatar name={member.displayName} code={member.avatar} size={88}/>
+        <h2>{member.displayName}{isAdmin && <AdminBadge/>}</h2><p>{member.bio || 'Add a short bio so members know who you are.'}</p>
+        {member.interests.length > 0 && <div className="chips static">{member.interests.map(i => <span key={i}>{i}</span>)}</div>}
+        <button className="btn ghost" onClick={() => setProfile('edit')}><Icon name="edit" size={18}/>Edit profile</button></div>
+      <div className="list-card">
+        <div className="row"><span className="row-icon"><Icon name="star"/></span><span className="row-text"><strong>Membership</strong><small>{premium ? 'DWN member, all channels open' : 'Free member'}</small></span>
+          {!premium && <a className="btn small primary" href={MEMBERSHIP} target="_blank" rel="noreferrer" data-offer-id="dwn-membership" data-cta="community_you_membership">Join DWN</a>}</div>
+        <button className="row" onClick={() => go('admins')}><span className="row-icon"><Icon name="shield"/></span><span className="row-text"><strong>{isAdmin ? 'Admin inbox' : 'Message the admins'}</strong><small>Private conversation</small></span><Icon name="chevron" size={18}/></button>
+        <a className="row" href="/"><span className="row-icon"><Icon name="globe"/></span><span className="row-text"><strong>drhauwaphd.ca</strong><small>Website home</small></span><Icon name="chevron" size={18}/></a>
+        <a className="row" href="/privacy-policy/"><span className="row-icon"><Icon name="lock"/></span><span className="row-text"><strong>Privacy</strong></span><Icon name="chevron" size={18}/></a>
+        <button className="row danger" onClick={logout}><span className="row-icon"><Icon name="out"/></span><span className="row-text"><strong>Sign out</strong></span></button>
+      </div>
+      <p className="email-note">Signed in as {member.email}</p>
+    </div>
+  </section>;
+  else screen = <section className="screen">
+    <AppBar title={`Hi, ${first}`} sub="DWN community" right={searchButton}/>
+    <div className="scroll home">
+      <article className="note">
+        <header><img src="/dr-hauwa-480.webp" alt="" width="48" height="48"/><span><strong>Dr. Hauwa <AdminBadge/></strong><small>Founder · pinned welcome</small></span></header>
+        {(letterOpen ? LETTER : LETTER.slice(0, 2)).map(p => <p key={p.slice(0, 16)}>{p}</p>)}
+        <button className="link-btn" onClick={() => setLetterOpen(!letterOpen)}>{letterOpen ? 'Show less' : 'Read the full note'}</button>
+      </article>
+      <section className="card">
+        <div className="card-head"><h2>Get started</h2><span>{doneCount} of {steps.length}</span></div>
+        <div className="progress"><span style={{ width:`${(doneCount / steps.length) * 100}%` }}/></div>
+        {steps.map(s => s.href
+          ? <a key={s.label} className={'step' + (s.done ? ' done' : '')} href={s.href} target="_blank" rel="noreferrer"><i>{s.done && <Icon name="check" size={14}/>}</i>{s.label}<Icon name="external" size={16}/></a>
+          : <button key={s.label} className={'step' + (s.done ? ' done' : '')} onClick={s.run}><i>{s.done && <Icon name="check" size={14}/>}</i>{s.label}<Icon name="chevron" size={16}/></button>)}
+      </section>
+      <a className="card event" href={TRAINING} target="_blank" rel="noreferrer" data-offer-id="monetization-masterclass" data-cta="community_home_training">
+        <span className="event-date"><b>{NEXT_TRAINING.split(' ')[0]}</b>{NEXT_TRAINING.split(' ')[1]?.slice(0, 3)}</span>
+        <span className="row-text"><strong>Free quarterly training</strong><small>{NEXT_TRAINING_TIMES}</small></span><span className="btn small primary">Reserve</span></a>
+      <section className="list-card">
+        <div className="list-label">Recent chats</div>
+        {channels.slice(0, 3).map(c => <ChannelRow key={c.id} c={c}/>)}
+      </section>
+      <section className="list-card">
+        <div className="list-label">More from Dr. Hauwa</div>
+        <a className="row" href="/ai-training/"><span className="row-icon"><Icon name="doc"/></span><span className="row-text"><strong>AI training guide</strong><small>How AI-training work and its platforms work</small></span><Icon name="chevron" size={18}/></a>
+        <a className="row" href="/opportunities/"><span className="row-icon"><Icon name="star"/></span><span className="row-text"><strong>Opportunities</strong><small>Free guides, trainings and offers</small></span><Icon name="chevron" size={18}/></a>
+        <a className="row" href={FREE_GUIDE} target="_blank" rel="noreferrer" data-offer-id="free-guide" data-cta="community_free_guide"><span className="row-icon"><Icon name="doc"/></span><span className="row-text"><strong>How to Make Money Online</strong><small>Free beginner guide</small></span><Icon name="external" size={18}/></a>
+        <a className="row" href={AWN} target="_blank" rel="noreferrer" data-offer-id="african-wealth-network" data-cta="community_awn"><span className="row-icon"><Icon name="globe"/></span><span className="row-text"><strong>African Wealth Network</strong><small>Dr. Hauwa’s classroom for people in Africa</small></span><Icon name="external" size={18}/></a>
+        {!premium && <a className="row" href={MEMBERSHIP} target="_blank" rel="noreferrer" data-offer-id="dwn-membership" data-cta="community_home_membership"><span className="row-icon accent"><Icon name="star" filled/></span><span className="row-text"><strong>Join DWN</strong><small>Members-only channels, mentorship and 18 income pathways</small></span><Icon name="external" size={18}/></a>}
+      </section>
+      <section><div className="list-label">Questions</div><Faq/></section>
+      <SiteFooter/>
+    </div>
+  </section>;
+
+  return <div className={'app' + (inConversation ? ' in-chat' : '')}>
+    <div className="desktop-only"><SiteHeader premium={premium}/></div>
+    <div className="layout">
+      <aside className="rail" aria-label="Community">
+        <div className="rail-head"><strong>DWN Community</strong>{premium ? <span className="tag gold">Member</span> : <span className="tag">Free</span>}</div>
+        <nav className="rail-nav">
+          {tabs.filter(([t]) => t !== 'chats' && t !== 'you').map(([t, label, icon, n]) => <button key={t} className={tab === t && !searching ? 'active' : ''} onClick={() => go(t)}>
+            <Icon name={icon} size={20}/>{label}{n > 0 && <b className="count">{n}</b>}</button>)}
+          <button className={searching ? 'active' : ''} onClick={() => { setSearching(true); setResults([]); setQuery(''); }}><Icon name="search" size={20}/>Search</button>
+        </nav>
+        <div className="rail-list">{chatList}</div>
+        <button className={'rail-me' + (tab === 'you' ? ' active' : '')} onClick={() => go('you')}><Avatar name={member.displayName} code={member.avatar} size={34}/>
+          <span><strong>{member.displayName}</strong><small>{isAdmin ? 'Admin' : premium ? 'DWN member' : 'Free member'}</small></span></button>
+      </aside>
+      <main className="pane">{screen}</main>
+    </div>
+    <nav className="tabbar" aria-label="Community sections">
+      {tabs.map(([t, label, icon, n]) => <button key={t} className={tab === t ? 'active' : ''} onClick={() => go(t)} aria-current={tab === t ? 'page' : undefined}>
+        <span className="tab-icon"><Icon name={icon} filled={tab === t}/>{n > 0 && <b className="count">{n > 99 ? '99+' : n}</b>}</span>{label}</button>)}
+    </nav>
+
+    {toast && <div className={'toast' + (toast.error ? ' error' : '')} role={toast.error ? 'alert' : 'status'}>{toast.text}</div>}
+
+    {action && <Sheet title="Message" onClose={() => setAction(null)}>
+      <div className="react-row">{REACTIONS.map(e => <button key={e} onClick={() => react(action, e)} aria-label={`React ${e}`}>{e}</button>)}</div>
+      <div className="list-card flat">
+        {!action.parent_id && <button className="row" onClick={() => { setThread(action); setAction(null); }}><span className="row-icon"><Icon name="reply"/></span><span className="row-text"><strong>Reply in thread</strong></span></button>}
+        {action.body && <button className="row" onClick={() => { navigator.clipboard?.writeText(action.body).then(() => say('Copied')); setAction(null); }}><span className="row-icon"><Icon name="copy"/></span><span className="row-text"><strong>Copy text</strong></span></button>}
+        {action.author_id !== member.id && <button className="row danger" onClick={() => report(action)}><span className="row-icon"><Icon name="flag"/></span><span className="row-text"><strong>Report to admins</strong></span></button>}
+      </div>
+    </Sheet>}
+
+    {thread && <div className="thread-panel" role="dialog" aria-modal="true" aria-label="Thread">
+      <section className="screen chat">
+        <AppBar title="Thread" sub={current?.name} back={() => setThread(null)}/>
+        <div className="scroll wallpaper"><MessageList messages={[thread, ...replies]} me={member.id} onOpen={m => m.id !== thread.id ? setAction(m) : undefined} onImage={setPhoto}
+          empty={null}/></div>
+        <Composer placeholder="Reply in thread" onSend={t => postChannel(t, null, thread.id)} allowFiles={false} busy={busy}/>
+      </section>
+    </div>}
+
+    {photo && <div className="viewer" role="dialog" aria-modal="true" aria-label={photo.filename} onClick={() => setPhoto(null)}>
+      <div className="viewer-bar" onClick={e => e.stopPropagation()}><button className="icon-btn" onClick={() => setPhoto(null)} aria-label="Close"><Icon name="close"/></button>
+        <span>{photo.filename}</span><a className="btn small ghost-light" href={'/api/community/attachments/' + photo.id} download>Download</a></div>
+      <img src={'/api/community/attachments/' + photo.id} alt={photo.filename} onClick={e => e.stopPropagation()}/>
+    </div>}
+
+    {lockedSheet && <Sheet title={lockedSheet.name} onClose={() => setLockedSheet(null)}>
+      <div className="locked-info"><span className="channel-avatar locked big"><Icon name="lock" size={26}/></span>
+        <p>{lockedSheet.description}</p><p className="muted">This channel is for DWN members. Your access opens after the team confirms your membership.</p>
+        <a className="btn primary wide" href={MEMBERSHIP} target="_blank" rel="noreferrer" data-offer-id="dwn-membership" data-cta="community_locked_sheet">See DWN membership</a>
+        <button className="btn ghost wide" onClick={() => { setLockedSheet(null); go('admins'); }}>Already paid? Message the admins</button></div>
+    </Sheet>}
+
+    {profile !== 'none' && <ProfileSheet member={member} first={profile === 'first'}
+      onDone={msg => { setProfile('none'); say(msg); refreshMe(); }}
+      onClose={() => { if (profile === 'first') { try { sessionStorage.setItem('dwn-profile-later', '1'); } catch { /* optional */ } } setProfile('none'); }}/>}
+  </div>;
 }
 createRoot(document.getElementById('community-root')!).render(<App/>);

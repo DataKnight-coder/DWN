@@ -13,7 +13,7 @@ async function load() {
     api('overview'),api(`members?q=${encodeURIComponent($('member-search').value)}`),api('channels'),
     api('reports'),api('content'),api('audit')]);
   $('overview').innerHTML=Object.entries(overview).map(([key,value])=>`<div class="card"><strong>${esc(value)}</strong><p>${esc(key)}</p></div>`).join('');
-  $('members').innerHTML=members.members.map(m=>`<article class="card"><strong>${esc(m.display_name)}</strong><p>${esc(m.email)}</p><p>${esc(m.status)} · ${m.verified_at?'Verified':'Unverified'} · premium until ${esc(m.premium_until||'—')}</p><div class="row"><button data-suspend="${esc(m.id)}" data-state="${m.status==='active'?'suspended':'active'}">${m.status==='active'?'Suspend':'Restore'}</button><button data-detail="${esc(m.id)}">Memberships</button></div><div id="detail-${esc(m.id)}"></div></article>`).join('')||'<p>No members found.</p>';
+  $('members').innerHTML=members.members.map(m=>`<article class="card"><strong>${esc(m.display_name)}</strong><p>${esc(m.email)}</p><p>${m.role==='admin'?'<strong>Admin</strong> · ':''}${esc(m.status)} · ${m.verified_at?'Verified':'Unverified'} · premium until ${esc(m.premium_until||'—')}</p><div class="row"><button data-role="${esc(m.id)}" data-next="${m.role==='admin'?'member':'admin'}">${m.role==='admin'?'Remove admin':'Make admin'}</button><button data-suspend="${esc(m.id)}" data-state="${m.status==='active'?'suspended':'active'}">${m.status==='active'?'Suspend':'Restore'}</button><button data-detail="${esc(m.id)}">Memberships</button></div><div id="detail-${esc(m.id)}"></div></article>`).join('')||'<p>No members found.</p>';
   $('channels').innerHTML=channels.channels.map(c=>`<article class="card"><strong>${esc(c.name)}</strong><p>#${esc(c.slug)} · ${esc(c.tier)} · ${c.is_archived?'archived':'active'}</p><p>${esc(c.description)}</p><button data-channel="${esc(c.id)}" data-name="${esc(c.name)}" data-description="${esc(c.description)}" data-tier="${esc(c.tier)}" data-position="${esc(c.position)}" data-archived="${c.is_archived}">Edit</button></article>`).join('');
   $('content-channel').innerHTML='<option value="">All members</option>'+channels.channels.map(c=>`<option value="${esc(c.id)}">${esc(c.name)} (${esc(c.tier)})</option>`).join('');
   $('reports').innerHTML=reports.reports.map(r=>`<article class="card"><strong>${esc(r.status)}</strong> · ${esc(r.created_at)}<p>${esc(r.reason)}</p><p>Message: ${esc(r.body)}</p>${r.status==='open'?`<button data-report="${esc(r.id)}" data-hide="1">Hide message and resolve</button> <button data-report="${esc(r.id)}" data-hide="0">Dismiss</button>`:''}</article>`).join('')||'<p>No reports.</p>';
@@ -21,9 +21,11 @@ async function load() {
   $('audit').innerHTML=audit.audit.map(a=>`<p>${esc(a.created_at)} · ${esc(a.actor)} · ${esc(a.action)} · ${esc(a.target_type)} ${esc(a.target_id)}</p>`).join('')||'<p>No community admin actions.</p>';
 }
 document.addEventListener('click',async event=>{
-  const button=event.target.closest('button[data-suspend],button[data-detail],button[data-report],button[data-channel]');
+  const button=event.target.closest('button[data-suspend],button[data-detail],button[data-report],button[data-channel],button[data-role]');
   if(!button)return;
   try {
+    if(button.dataset.role) { if(!confirm(button.dataset.next==='admin'?'Make this member a community admin? They will see and answer private admin messages.':'Remove admin rights from this member?'))return;
+      await send(`members/${button.dataset.role}`,'PATCH',{role:button.dataset.next});status('Admin rights updated.');await load(); }
     if(button.dataset.suspend) { await send(`members/${button.dataset.suspend}`,'PATCH',{status:button.dataset.state});status('Member status updated.');await load(); }
     if(button.dataset.detail) {
       const data=await api(`members/${button.dataset.detail}`);
