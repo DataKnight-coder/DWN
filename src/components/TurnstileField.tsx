@@ -18,6 +18,7 @@ const TurnstileField: React.FC<{ onToken: (token: string) => void; resetNonce: n
   const siteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY;
   const [status, setStatus] = useState<Status>('loading');
   const [attempt, setAttempt] = useState(0);
+  const [errorCode, setErrorCode] = useState('');
 
   useEffect(() => {
     if (!siteKey) return;
@@ -31,7 +32,11 @@ const TurnstileField: React.FC<{ onToken: (token: string) => void; resetNonce: n
           sitekey: siteKey,
           callback: (token: string) => { setStatus('ready'); onToken(token); },
           'expired-callback': () => onToken(''),
-          'error-callback': () => { onToken(''); if (active) setStatus('error'); },
+          'error-callback': (code?: string) => {
+            onToken(''); console.warn('Turnstile error', code);
+            if (active) { setErrorCode(String(code || '')); setStatus('error'); }
+            return true;
+          },
         });
         setStatus('ready');
       } catch {
@@ -72,6 +77,7 @@ const TurnstileField: React.FC<{ onToken: (token: string) => void; resetNonce: n
           <strong>The Cloudflare security check {status === 'blocked' ? "didn't load" : 'hit a problem'}.</strong>{' '}
           This is usually caused by an ad blocker, privacy extension or VPN. Pause it for drhauwaphd.ca,
           then press Try again. You can also open this page in another browser.
+          {status === 'error' && errorCode && <> (Cloudflare code {errorCode})</>}
           <div style={{ marginTop: 8 }}>
             <button type="button" onClick={() => setAttempt(n => n + 1)}
               style={{ padding: '6px 14px', borderRadius: 8, border: '1px solid #5c3b00', background: '#fff', color: '#5c3b00', cursor: 'pointer' }}>
