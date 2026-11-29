@@ -86,3 +86,25 @@ test('private attachment requires a posted message and channel entitlement',asyn
   assert.equal((await call(env,'channels/digital-income/attachments','POST',pdf,cookie,{'Content-Type':'application/pdf'})).status,403);
   sqlite.close();
 });
+
+test('security check is only spent after the form passes validation',async()=>{
+  const {db}=database();
+  const calls=[];
+  const originalFetch=globalThis.fetch;
+  globalThis.fetch=async(url,options)=>{calls.push(String(url));
+    if(String(url).includes('turnstile'))return new Response(JSON.stringify({success:false}),{status:200});
+    return new Response('{}',{status:200});};
+  try{
+    const env={DB:db,TURNSTILE_SECRET:'test-secret'};
+    let response=await call(env,'auth/request','POST',{email:'new@example.test',displayName:'',turnstileToken:'tok'});
+    assert.equal(response.status,400);
+    assert.equal(response.headers.get('X-Check-Used'),null,'missing name must not spend the check');
+    assert.equal(calls.length,0,'Cloudflare must not be called before validation passes');
+    response=await call(env,'auth/request','POST',{email:'new@example.test',displayName:'New Member'});
+    assert.equal(response.status,400);
+    assert.match((await response.json()).error,/Tick the security check/);
+    response=await call(env,'auth/request','POST',{email:'new@example.test',displayName:'New Member',turnstileToken:'tok'});
+    assert.equal(response.status,403);
+    assert.equal(response.headers.get('X-Check-Used'),'1','a rejected check tells the page to reset the box');
+  }finally{globalThis.fetch=originalFetch;}
+});

@@ -12,22 +12,27 @@ async function authRequest({ request, env }) {
   const body = await bodyJson(request);
   if (body.website) return result({ ok:true, message:'If this address can receive DWN email, a link is on its way.' });
   const email = cleanEmail(body.email);
+  // Check every fixable input before the single-use security token is spent,
+  // so a typo does not force the visitor to repeat the Cloudflare check.
+  let user = await env.DB.prepare('SELECT id,email,display_name,verified_at,status FROM community_users WHERE email=?').bind(email).first();
+  const name = user ? null : cleanName(body.displayName);
+  // From here on the token has been sent to Cloudflare and cannot be reused.
+  const used = (response) => { response.headers.set('X-Check-Used', '1'); return response; };
   if (env.TURNSTILE_SECRET) {
     const challenge=String(body.turnstileToken||'');
-    if(!challenge)return fail('Complete the security check.');
+    if(!challenge)return fail('Tick the security check box, then try again.');
     const response=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{
       method:'POST',body:new URLSearchParams({secret:env.TURNSTILE_SECRET,response:challenge})});
     const verdict=await response.json();
-    if(!verdict.success||verdict.hostname!==new URL(request.url).hostname)return fail('Security check failed.',403);
+    if(!verdict.success||verdict.hostname!==new URL(request.url).hostname)
+      return used(fail('The security check expired. Please tick the box again.',403));
   }
   const ip = request.headers.get('CF-Connecting-IP') || 'local';
   const ipHash = await tokenHash(`${env.RATE_LIMIT_SALT || 'community'}:${ip}`);
-  if (!await rateLimit(env.DB, `community:auth:ip:${ipHash}`, 10, 3600)) return fail('Please try again later.', 429);
+  if (!await rateLimit(env.DB, `community:auth:ip:${ipHash}`, 10, 3600)) return used(fail('Please try again later.', 429));
   if (!await rateLimit(env.DB, `community:auth:email:${await tokenHash(email)}`, 4, 3600))
-    return result({ ok: true, message: 'If this address can receive DWN email, a link is on its way.' });
-  let user = await env.DB.prepare('SELECT id,email,display_name,verified_at,status FROM community_users WHERE email=?').bind(email).first();
+    return used(result({ ok: true, message: 'If this address can receive DWN email, a link is on its way.' }));
   if (!user) {
-    const name = cleanName(body.displayName);
     const id = crypto.randomUUID();
     await env.DB.prepare('INSERT OR IGNORE INTO community_users(id,email,display_name) VALUES(?,?,?)').bind(id,email,name).run();
     user = await env.DB.prepare('SELECT id,email,display_name,verified_at,status FROM community_users WHERE email=?').bind(email).first();
@@ -43,7 +48,7 @@ async function authRequest({ request, env }) {
     `Hello ${user.display_name.replace(/[<>]/g,'')}, use this one-time link to enter the DWN community.`,hash);
   if (!sent) {
     await env.DB.prepare('DELETE FROM community_auth_tokens WHERE token_hash=?').bind(hash).run();
-    return fail('Email delivery is unavailable. Please try again later.', 503);
+    return used(fail('Email delivery is unavailable. Please try again later.', 503));
   }
   return result({ ok: true, message: 'If this address can receive DWN email, a link is on its way.' });
 }
@@ -263,9 +268,9 @@ export async function handleCommunity(context, path) {
   const parts = path.filter(Boolean);
   try {
     if (method==='POST' && !originAllowed(request)) return forbidden();
-    if (method==='POST' && parts.join('/')==='auth/request') return authRequest(context);
-    if (method==='POST' && parts.join('/')==='auth/consume') return authConsume(context);
-    if (method==='POST' && parts.join('/')==='auth/logout') return logout(context);
+    if (method==='POST' && parts.join('/')==='auth/request') return await authRequest(context);
+    if (method==='POST' && parts.join('/')==='auth/consume') return await authConsume(context);
+    if (method==='POST' && parts.join('/')==='auth/logout') return await logout(context);
     const user = await currentUser(request,env.DB);
     if (!user || !user.verified_at) return fail('Sign in to continue.',401);
     if (method==='GET' && parts.join('/')==='me') return result({user:{id:user.id,email:user.email,displayName:user.display_name,
@@ -280,7 +285,7 @@ export async function handleCommunity(context, path) {
         .bind(name,bio,JSON.stringify(interests),nowIso(),user.id).run();
       return result({ok:true});
     }
-    if (method==='GET' && parts.join('/')==='channels') return channelList(env.DB,user);
+    if (method==='GET' && parts.join('/')==='channels') return await channelList(env.DB,user);
     if (method==='POST' && parts.join('/')==='metrics') {
       const body=await bodyJson(request);
       if(!['upgrade_click','channel_open'].includes(body.kind))return fail('Invalid event.');
@@ -295,7 +300,7 @@ export async function handleCommunity(context, path) {
       return result({ok:true});
     }
     if (parts[0]==='channels' && parts.length===3 && parts[2]==='messages') {
-      if (method==='GET') return messagesGet(env.DB,user,parts[1],url);
+      if (method==='GET') return await messagesGet(env.DB,user,parts[1],url);
       if (method==='POST') {
         const response=await messagesPost(request,env.DB,user,parts[1]);
         if(response.status===201){const channel=await channelAccess(env.DB,parts[1],user.id);if(channel)notifyRoom(context,channel.id);}
@@ -303,11 +308,11 @@ export async function handleCommunity(context, path) {
       }
     }
     if(method==='GET'&&parts[0]==='channels'&&parts[2]==='live'&&parts.length===3)
-      return live(context,user,parts[1]);
+      return await live(context,user,parts[1]);
     if(method==='POST'&&parts[0]==='channels'&&parts[2]==='attachments'&&parts.length===3)
-      return attachmentUpload(request,env,user,parts[1]);
+      return await attachmentUpload(request,env,user,parts[1]);
     if(method==='GET'&&parts[0]==='attachments'&&parts.length===2)
-      return attachmentDownload(env,user,parts[1]);
+      return await attachmentDownload(env,user,parts[1]);
     if (method==='POST' && parts[0]==='channels' && parts[2]==='read' && parts.length===3) {
       const channel=await channelAccess(env.DB,parts[1],user.id);
       if (!channel) return forbidden();
@@ -316,8 +321,8 @@ export async function handleCommunity(context, path) {
         .bind(user.id,channel.id,nowIso()).run();
       return result({ok:true});
     }
-    if (method==='GET' && parts.join('/')==='search') return search(env.DB,user,url);
-    if (method==='GET' && parts.join('/')==='notifications') return notifications(env.DB,user);
+    if (method==='GET' && parts.join('/')==='search') return await search(env.DB,user,url);
+    if (method==='GET' && parts.join('/')==='notifications') return await notifications(env.DB,user);
     if (method==='POST' && parts[0]==='notifications' && parts[2]==='read' && parts.length===3 && idOk(parts[1])) {
       await env.DB.prepare('UPDATE community_notifications SET read_at=? WHERE id=? AND user_id=?')
         .bind(nowIso(),parts[1],user.id).run(); return result({ok:true});
