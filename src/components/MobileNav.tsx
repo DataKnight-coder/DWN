@@ -23,6 +23,7 @@ const MobileNav: React.FC<MobileNavProps> = ({ isOpen, onClose, onOpenQuiz }) =>
     { name: "About", href: "#about" },
     { name: "Expertise", href: "#expertise" },
     { name: "Diaspora Wealth Network", href: "/diaspora-wealth-network/" },
+    { name: "DWN Community", href: "/community/" },
     { name: "Opportunities", href: "/opportunities/" },
     { name: "AI Training", href: "/ai-training/" },
     { name: "Blog", href: "/blog/" }

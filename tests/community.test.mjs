@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { handleCommunity } from '../server/communityApi.mjs';
+
+function database() {
+  const sqlite=new DatabaseSync(':memory:');
+  for(const name of ['0001_crm.sql','0003_growth.sql','0004_offers.sql','0005_engagement.sql','0006_email_log.sql','0007_community.sql'])
+    sqlite.exec(readFileSync(new URL(`../migrations/${name}`,import.meta.url),'utf8'));
+  const db={prepare(sql){let args=[];return{bind(...values){args=values;return this;},
+    run(){const r=sqlite.prepare(sql).run(...args);return{meta:{changes:Number(r.changes)}};},
+    first(){return sqlite.prepare(sql).get(...args)||null;},
+    all(){return{results:sqlite.prepare(sql).all(...args)};}};}};
+  return{sqlite,db};
+}
+function call(env,path,method='GET',body,cookie='',headers={}) {
+  const url=`https://drhauwaphd.ca/api/community/${path}`;
+  const request=new Request(url,{method,headers:{...(method==='GET'?{}:{Origin:'https://drhauwaphd.ca'}),
+    ...(body&&!(body instanceof Uint8Array)?{'Content-Type':'application/json'}:{}),
+    ...(cookie?{Cookie:cookie}:{}),...headers},
+    body:body===undefined?undefined:body instanceof Uint8Array?body:JSON.stringify(body)});
+  return handleCommunity({request,env},new URL(url).pathname.replace('/api/community/','').split('/'));
+}
+
+test('one-use email login, free and premium authorization, idempotent messages and expiry',async()=>{
+  const {sqlite,db}=database();
+  let sent;
+  const originalFetch=globalThis.fetch;
+  globalThis.fetch=async(_url,options)=>{sent=JSON.parse(options.body);return new Response('{}',{status:200});};
+  try{
+    const env={DB:db,RATE_LIMIT_SALT:'test',RESEND_API_KEY:'test',EMAIL_SENDING_ENABLED:'true'};
+    const requested=await call(env,'auth/request','POST',{email:'ada@example.com',displayName:'Ada Test'});
+    assert.equal(requested.status,200);
+    assert.equal(sqlite.prepare('SELECT verified_at FROM community_users').get().verified_at,null);
+    const token=sent.text.match(/#token=([0-9a-f]{64})/)[1];
+    const consumed=await call(env,'auth/consume','POST',{token});
+    assert.equal(consumed.status,200);
+    assert.equal((await call(env,'auth/consume','POST',{token})).status,401);
+    const cookie=consumed.headers.get('Set-Cookie').split(';')[0];
+    assert.match(consumed.headers.get('Set-Cookie'),/HttpOnly; Secure; SameSite=Lax/);
+    const me=await(await call(env,'me','GET',undefined,cookie)).json();
+    assert.equal(me.user.email,'ada@example.com');assert.equal(me.premium,false);
+    const free=await(await call(env,'channels','GET',undefined,cookie)).json();
+    assert.equal(free.channels.length,3);assert.equal(free.premiumAvailable,true);
+    assert.equal((await call(env,'channels/digital-income/messages','GET',undefined,cookie)).status,403);
+    const clientId=crypto.randomUUID();
+    assert.equal((await call(env,'channels/general/messages','POST',{body:'Hello community',clientId},cookie)).status,201);
+    assert.equal((await call(env,'channels/general/messages','POST',{body:'Hello community',clientId},cookie)).status,200);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM community_messages').get().n,1);
+    const searched=await(await call(env,'search?q=Hello','GET',undefined,cookie)).json();
+    assert.equal(searched.results.length,1);
+    const userId=me.user.id;
+    const expiry=new Date(Date.now()+86400000).toISOString();
+    sqlite.prepare(`INSERT INTO community_memberships(id,user_id,payment_reference,period_months,starts_at,expires_at,status,verified_by,verified_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`).run(crypto.randomUUID(),userId,'TEST-PAID-001',1,new Date(Date.now()-1000).toISOString(),expiry,'active','staff@example.com',new Date().toISOString());
+    assert.equal((await call(env,'channels/digital-income/messages','GET',undefined,cookie)).status,200);
+    sqlite.prepare('UPDATE community_memberships SET expires_at=? WHERE user_id=?').run(new Date(Date.now()-1000).toISOString(),userId);
+    assert.equal((await call(env,'channels/digital-income/messages','GET',undefined,cookie)).status,403);
+    assert.equal((await call(env,'channels/general/messages','GET',undefined,cookie)).status,200);
+    assert.equal((await call(env,'channels/general/messages','POST',{body:'Bad origin',clientId:crypto.randomUUID()},cookie,{Origin:'https://evil.example'})).status,403);
+    assert.equal((await call(env,'auth/logout','POST',{},cookie)).status,200);
+    assert.equal((await call(env,'me','GET',undefined,cookie)).status,401);
+  }finally{globalThis.fetch=originalFetch;sqlite.close();}
+});
+
+test('private attachment requires a posted message and channel entitlement',async()=>{
+  const {sqlite,db}=database();
+  const userId=crypto.randomUUID(),session='a'.repeat(64);
+  const {tokenHash}=await import('../server/community.mjs');
+  sqlite.prepare('INSERT INTO community_users(id,email,display_name,verified_at) VALUES(?,?,?,?)')
+    .run(userId,'bee@example.com','Bee Member',new Date().toISOString());
+  sqlite.prepare('INSERT INTO community_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)')
+    .run(await tokenHash(session),userId,new Date(Date.now()+86400000).toISOString());
+  const objects=new Map();const bucket={async put(key,bytes){objects.set(key,bytes);},
+    async get(key){const value=objects.get(key);return value?{body:value}:null;},async delete(key){objects.delete(key);}};
+  const env={DB:db,COMMUNITY_FILES:bucket};const cookie=`dwn_community_session=${session}`;
+  const pdf=new Uint8Array([37,80,68,70,45,49,46,55,10,37,37,69,79,70]);
+  const upload=await call(env,'channels/general/attachments','POST',pdf,cookie,{'Content-Type':'application/pdf','X-Filename':'guide.pdf'});
+  assert.equal(upload.status,201);
+  const {attachment}=await upload.json();
+  assert.equal((await call(env,`attachments/${attachment.id}`,'GET',undefined,cookie)).status,403);
+  const posted=await call(env,'channels/general/messages','POST',{body:'See file',clientId:crypto.randomUUID(),attachmentIds:[attachment.id]},cookie);
+  assert.equal(posted.status,201);
+  assert.equal((await call(env,`attachments/${attachment.id}`,'GET',undefined,cookie)).status,200);
+  assert.equal((await call(env,'channels/digital-income/attachments','POST',pdf,cookie,{'Content-Type':'application/pdf'})).status,403);
+  sqlite.close();
+});

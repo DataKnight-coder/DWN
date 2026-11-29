@@ -36,6 +36,7 @@ const Header: React.FC<HeaderProps> = ({ onOpenMobileNav, onOpenQuiz }) => {
           <a href="/opportunities/" className="text-ivory hover:text-accent font-medium text-sm transition-colors">Opportunities</a>
           <a href="/ai-training/" className="text-ivory hover:text-accent font-medium text-sm transition-colors">AI Training</a>
           <a href="/diaspora-wealth-network/" className="text-ivory hover:text-accent font-medium text-sm transition-colors">DWN</a>
+          <a href="/community/" className="text-ivory hover:text-accent font-medium text-sm transition-colors">Community</a>
           <a href="/blog/" className="text-ivory hover:text-accent font-medium text-sm transition-colors">Blog</a>
         </nav>
 
