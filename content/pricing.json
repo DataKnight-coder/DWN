@@ -6,27 +6,110 @@
   "checkout": "https://selfany.com/thedwn",
   "cta": "Become a proud member",
   "currencies": [
-    { "code": "USD", "label": "US$", "symbol": "$" },
-    { "code": "GBP", "label": "£", "symbol": "£" },
-    { "code": "EUR", "label": "€", "symbol": "€" },
-    { "code": "CAD", "label": "CA$", "symbol": "CA$" }
+    {
+      "code": "USD",
+      "label": "US$",
+      "symbol": "$"
+    },
+    {
+      "code": "GBP",
+      "label": "£",
+      "symbol": "£"
+    },
+    {
+      "code": "EUR",
+      "label": "€",
+      "symbol": "€"
+    },
+    {
+      "code": "CAD",
+      "label": "CA$",
+      "symbol": "CA$"
+    }
   ],
   "plans": [
-    { "id": "monthly", "name": "Monthly", "billing": "Billed every month", "prices": { "USD": "27", "GBP": "24", "EUR": "27", "CAD": "39" }, "per": "/month", "perMonth": null },
-    { "id": "annual", "name": "Annual", "billing": "Billed every 12 months", "prices": { "USD": "197", "GBP": "174", "EUR": "197", "CAD": "297" }, "per": "/year", "perMonth": { "USD": "16.42", "GBP": "14.50", "EUR": "16.42", "CAD": "24.75" }, "featured": true, "badge": "Best value" },
-    { "id": "lifetime", "name": "Lifetime", "billing": "One-time purchase", "prices": { "USD": "497", "GBP": "449", "EUR": "497", "CAD": "758" }, "per": "once", "perMonth": null }
+    {
+      "id": "monthly",
+      "name": "Monthly",
+      "billing": "Billed every month",
+      "prices": {
+        "USD": "27",
+        "GBP": "24",
+        "EUR": "27",
+        "CAD": "39"
+      },
+      "per": "/month",
+      "perMonth": null,
+      "hint": "On Selfany, tap Monthly before paying"
+    },
+    {
+      "id": "annual",
+      "name": "Annual",
+      "billing": "Billed every 12 months",
+      "prices": {
+        "USD": "197",
+        "GBP": "174",
+        "EUR": "197",
+        "CAD": "297"
+      },
+      "per": "/year",
+      "perMonth": {
+        "USD": "16.42",
+        "GBP": "14.50",
+        "EUR": "16.42",
+        "CAD": "24.75"
+      },
+      "featured": true,
+      "badge": "Best value",
+      "hint": "Annual is selected for you on Selfany"
+    },
+    {
+      "id": "lifetime",
+      "name": "Lifetime",
+      "billing": "One-time purchase",
+      "prices": {
+        "USD": "497",
+        "GBP": "449",
+        "EUR": "497",
+        "CAD": "758"
+      },
+      "per": "once",
+      "perMonth": null,
+      "hint": "On Selfany, tap Lifetime before paying"
+    }
   ],
   "socials": [
-    { "id": "tiktok", "name": "TikTok", "url": "https://www.tiktok.com/@drhauwaphd" },
-    { "id": "youtube", "name": "YouTube", "url": "https://youtube.com/@drphauwaphd" },
-    { "id": "instagram", "name": "Instagram", "url": "https://www.instagram.com/drhauwaphd" },
-    { "id": "facebook", "name": "Facebook", "url": "https://www.facebook.com/share/1FQe8S6Xix/" },
-    { "id": "x", "name": "X", "url": "https://x.com/1drhauwaphd" }
+    {
+      "id": "tiktok",
+      "name": "TikTok",
+      "url": "https://www.tiktok.com/@drhauwaphd"
+    },
+    {
+      "id": "youtube",
+      "name": "YouTube",
+      "url": "https://youtube.com/@drphauwaphd"
+    },
+    {
+      "id": "instagram",
+      "name": "Instagram",
+      "url": "https://www.instagram.com/drhauwaphd"
+    },
+    {
+      "id": "facebook",
+      "name": "Facebook",
+      "url": "https://www.facebook.com/share/1FQe8S6Xix/"
+    },
+    {
+      "id": "x",
+      "name": "X",
+      "url": "https://x.com/1drhauwaphd"
+    }
   ],
   "selfany": {
     "title": "We have moved to Selfany",
     "text": "The DWN WhatsApp and Telegram groups are closed. Member updates, questions and activities now happen on Selfany and in the DWN community.",
     "guide": "https://drive.google.com/file/d/1e7-wbxjTJt6Pw0uDJCPXl_IeyvnYFti-/view?usp=sharing",
     "guideLabel": "How to connect on Selfany"
-  }
+  },
+  "_checkoutNote": "Selfany has one DWN page; it opens with Annual selected. Members pick Monthly or Lifetime on that page."
 }

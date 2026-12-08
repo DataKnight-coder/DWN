@@ -77,3 +77,5 @@
 .footer-social a{padding:.45rem .9rem;border:1px solid rgba(244,241,234,.25);border-radius:999px;font-size:.85rem;text-decoration:none;color:var(--ivory)}
 .footer-social a:hover{background:var(--accent);color:var(--primary);border-color:var(--accent)}
 @media(max-width:800px){.plans{grid-template-columns:1fr}.plan.featured{order:-1}.pricing{margin:2rem 0}}
+
+.plan-hint{margin:.6rem 0 0;text-align:center;font-size:.78rem;color:#5b7066}

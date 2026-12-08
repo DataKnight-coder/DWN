@@ -69,6 +69,7 @@ const Pricing:React.FC<{ tone?:'dark'|'light'; placement:string }> = ({ tone = '
                   : (dark ? 'border-2 border-ivory/70 text-ivory hover:bg-ivory hover:text-primary' : 'border-2 border-primary text-primary hover:bg-primary hover:text-ivory')}`}>
                 {pricing.cta}
               </a>
+              <p className={`text-xs text-center mt-2.5 ${sub}`}>{plan.hint}</p>
             </article>
           );
         })}

@@ -44,7 +44,7 @@ function Plans({ placement }:{ placement:string }) {
       return <a key={p.id} className={'plan-row' + (p.featured ? ' featured' : '')} href={pricing.checkout} target="_blank" rel="noreferrer"
         data-offer-id="dwn-membership" data-cta={`${placement}_${p.id}_${code}`}>
         <span className="row-text"><strong>{p.name}{p.badge && <em>{p.badge}</em>}</strong>
-          <small>{monthly ? `About ${symbol}${monthly} a month, billed yearly` : p.billing}</small></span>
+          <small>{monthly ? `About ${symbol}${monthly} a month, billed yearly` : p.billing} · {p.hint}</small></span>
         <b>{symbol}{p.prices[code]}<small>{p.per === 'once' ? ' once' : p.per}</small></b>
       </a>;
     })}
