@@ -2,6 +2,7 @@ import { NEXT_TRAINING, NEXT_TRAINING_TIMES } from '../config/training';
 import React from 'react';
 import { m as motion } from 'framer-motion';
 import TestimonialProof from './TestimonialProof';
+import Pricing from './Pricing';
 import { proofVariant, recordProofEvent } from '../utils/testimonialExperiments';
 
 const props = [
@@ -54,11 +55,13 @@ const DWNSection: React.FC = () => {
               <a href="https://selfany.com/thedwn" data-cta="dwn_membership" target="_blank" rel="noreferrer" onClick={() => { const variant = proofVariant('membership'); recordProofEvent('membership', variant, 'click', variant === 'quote' ? 'dwn-pdf-13' : undefined); }} className="inline-block bg-transparent border-2 border-ivory text-ivory font-bold tracking-widest uppercase text-sm py-4 px-8 sm:px-10 rounded-full hover:bg-ivory hover:text-primary transition-all">
                 View DWN Membership
               </a>
-              <p className="text-sm text-ivory/70 mt-3">Explore paid DWN membership and its exclusive channels. See the price at checkout.</p>
+              <p className="text-sm text-ivory/70 mt-3">Membership plans start at $27 a month. See the plans below.</p>
             </div>
           </div>
           <p className="mt-5"><a href="/community/" className="text-accent underline font-semibold">Join the free DWN community conversations →</a></p>
         </div>
+
+        <div id="dwn-pricing" className="max-w-6xl mx-auto mb-12 sm:mb-16 scroll-mt-24"><Pricing tone="dark" placement="home_pricing" /></div>
 
         <div className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
           {props.map((prop, idx) => (

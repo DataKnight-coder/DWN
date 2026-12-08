@@ -44,7 +44,7 @@ I do not unpack the full strategies in a public article. I walk through them in 
 
 ## How I and the DWN community can help
 
-I am Dr. Hauwa, founder of the Diaspora Wealth Network (DWN). This guide is free and stands on its own. If you want to go further with others, DWN is a paid, private community (see the price at checkout). It includes live training, mentorship, courses, networking events, downloadable resources and access to me. My paid course on housing costs is separate. Results vary and nothing is guaranteed. [See what DWN includes](/diaspora-wealth-network/).
+I am Dr. Hauwa, founder of the Diaspora Wealth Network (DWN). This guide is free and stands on its own. If you want to go further with others, DWN is a private membership community (plans from $27 a month). It includes live training, mentorship, courses, networking events, downloadable resources and access to me. My paid course on housing costs is separate. Results vary and nothing is guaranteed. [See what DWN includes](/diaspora-wealth-network/).
 
 ## Related guides
 

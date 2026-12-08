@@ -47,7 +47,7 @@ Read [YouTube automation: what it means and what YouTube allows](/blog/youtube-a
 
 ## How I and the DWN community can help
 
-I am Dr. Hauwa, founder of the Diaspora Wealth Network (DWN). This guide is free and stands on its own. If you want to go further with others, DWN is a paid, private community (see the price at checkout). It includes live training, mentorship, courses, networking events, downloadable resources and access to me. Results vary and nothing is guaranteed. [See what DWN includes](/diaspora-wealth-network/).
+I am Dr. Hauwa, founder of the Diaspora Wealth Network (DWN). This guide is free and stands on its own. If you want to go further with others, DWN is a private membership community (plans from $27 a month). It includes live training, mentorship, courses, networking events, downloadable resources and access to me. Results vary and nothing is guaranteed. [See what DWN includes](/diaspora-wealth-network/).
 
 ## Frequently asked questions
 

@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client';
 import TurnstileField from './components/TurnstileField';
 import offers from '../content/offers.json';
+import pricing from '../content/pricing.json';
+import { guessCurrency } from './components/Pricing';
 import { NEXT_TRAINING, NEXT_TRAINING_TIMES } from './config/training';
 import { CONTACT_EMAIL } from './config/contact';
 import './community.css';
@@ -26,6 +28,29 @@ const offer = (id:string) => offers.find(o => o.id === id)!;
 const MEMBERSHIP = offer('dwn-membership').url;
 const TRAINING = offer('monetization-masterclass').url;
 const AWN = offer('african-wealth-network').url;
+
+/* Compact plan list (WhatsApp-style rows) with currency tabs, shared by the locked-channel sheet and Home. */
+type Code = 'USD' | 'GBP' | 'EUR' | 'CAD';
+function Plans({ placement }:{ placement:string }) {
+  const [code, setCode] = useState<Code>('USD');
+  useEffect(() => setCode(guessCurrency()), []);
+  const symbol = pricing.currencies.find(c => c.code === code)!.symbol;
+  const choose = (next:Code) => { setCode(next); try { localStorage.setItem('dwn-currency', next); } catch { /* optional */ } };
+  return <div className="plans">
+    <div className="currency" role="tablist" aria-label="Currency">{pricing.currencies.map(c =>
+      <button key={c.code} role="tab" aria-selected={code === c.code} onClick={() => choose(c.code as Code)}>{c.label}</button>)}</div>
+    {pricing.plans.map(p => {
+      const monthly = p.perMonth?.[code as keyof typeof p.perMonth];
+      return <a key={p.id} className={'plan-row' + (p.featured ? ' featured' : '')} href={pricing.checkout} target="_blank" rel="noreferrer"
+        data-offer-id="dwn-membership" data-cta={`${placement}_${p.id}_${code}`}>
+        <span className="row-text"><strong>{p.name}{p.badge && <em>{p.badge}</em>}</strong>
+          <small>{monthly ? `About ${symbol}${monthly} a month, billed yearly` : p.billing}</small></span>
+        <b>{symbol}{p.prices[code]}<small>{p.per === 'once' ? ' once' : p.per}</small></b>
+      </a>;
+    })}
+    <a className="btn primary wide" href={pricing.checkout} target="_blank" rel="noreferrer" data-offer-id="dwn-membership" data-cta={`${placement}_cta`}>{pricing.cta}</a>
+  </div>;
+}
 const FREE_GUIDE = offer('free-guide').url;
 const REACTIONS = ['👍', '❤️', '👏', '🎉', '💡', '🙌'];
 
@@ -118,7 +143,7 @@ const PINS:Record<string,string> = {
 };
 const FAQ:[string,string][] = [
   ['What is the DWN community?', 'A private space by Dr. Hauwa for immigrants, diaspora professionals and entrepreneurs to ask questions, share what they are learning and connect. Free channels are open to everyone who signs in. DWN members also get members-only channels.'],
-  ['Is it free?', 'Yes. Welcome, General and Opportunities are free. Digital Income, AI & Business and Real Estate are part of DWN membership, which is paid. You see the price at checkout on Selfany.'],
+  ['Is it free?', 'Yes. Welcome, General and Opportunities are free. Digital Income, AI & Business and Real Estate are part of DWN membership: $27 a month, $197 a year or $497 once for lifetime access (also in £, € and CA$). Join on Selfany.'],
   ['How do I sign in?', 'There is no password. Enter your email and we send a one-time sign-in link that works for 15 minutes. You stay signed in on that device for up to 30 days.'],
   ['How do I contact an admin?', 'Open the Admins tab. It is a private chat: only you and the admin team can read it. Admins have a green Admin label everywhere in the community.'],
   ['I paid for DWN. When do members-only channels open?', 'They open after the team confirms your payment. Sign in with the same email you used on Selfany. If they have not opened, message the admins.'],
@@ -153,8 +178,8 @@ function SiteFooter() {
     <nav aria-label="Footer">
       <a href="/">Home</a><a href="/about/">About</a><a href="/opportunities/">Opportunities</a><a href="/ai-training/">AI training</a>
       <a href="/diaspora-wealth-network/">DWN membership</a><a href="/blog/">Guides</a><a href="/privacy-policy/">Privacy</a><a href="/terms/">Terms</a>
-      <a href="/disclaimer/">Disclaimer</a><a href="https://www.instagram.com/drhauwaphd" target="_blank" rel="noreferrer">Instagram</a>
-      <a href="https://www.facebook.com/drhauwaphd" target="_blank" rel="noreferrer">Facebook</a><a href="https://vt.tiktok.com/ZSQhPTGCW/" target="_blank" rel="noreferrer">TikTok</a>
+      <a href="/disclaimer/">Disclaimer</a>
+      {pricing.socials.map(x => <a key={x.id} href={x.url} target="_blank" rel="noreferrer">{x.name}</a>)}
     </nav>
     <p>© {new Date().getFullYear()} Dr. Hauwa · {CONTACT_EMAIL}</p>
   </footer>;
@@ -653,6 +678,9 @@ function App() {
   else screen = <section className="screen">
     <AppBar title={`Hi, ${first}`} sub="DWN community" right={searchButton}/>
     <div className="scroll home">
+      <aside className="notice-card"><span className="notice-icon"><Icon name="chat" size={20}/></span>
+        <div><strong>{pricing.selfany.title}</strong><p>{pricing.selfany.text}</p>
+          <a href={pricing.selfany.guide} target="_blank" rel="noreferrer">{pricing.selfany.guideLabel} <Icon name="external" size={14}/></a></div></aside>
       <article className="note">
         <header><img src="/dr-hauwa-480.webp" alt="" width="48" height="48"/><span><strong className="name-line">Dr. Hauwa<AdminBadge/></strong><small>Founder · pinned welcome</small></span></header>
         {(letterOpen ? LETTER : LETTER.slice(0, 2)).map(p => <p key={p.slice(0, 16)}>{p}</p>)}
@@ -672,13 +700,15 @@ function App() {
         <div className="list-label">Recent chats</div>
         {channels.slice(0, 3).map(c => <ChannelRow key={c.id} c={c}/>)}
       </section>
+      {!premium && <section className="card plans-card"><div className="card-head"><h2>DWN membership</h2><span>Members-only channels</span></div>
+        <p className="muted">{pricing.includes}. Pick a plan; checkout is on Selfany.</p><Plans placement="community_home"/></section>}
       <section className="list-card">
         <div className="list-label">More from Dr. Hauwa</div>
         <a className="row" href="/ai-training/"><span className="row-icon"><Icon name="doc"/></span><span className="row-text"><strong>AI training guide</strong><small>How AI-training work and its platforms work</small></span><Icon name="chevron" size={18}/></a>
         <a className="row" href="/opportunities/"><span className="row-icon"><Icon name="star"/></span><span className="row-text"><strong>Opportunities</strong><small>Free guides, trainings and offers</small></span><Icon name="chevron" size={18}/></a>
         <a className="row" href={FREE_GUIDE} target="_blank" rel="noreferrer" data-offer-id="free-guide" data-cta="community_free_guide"><span className="row-icon"><Icon name="doc"/></span><span className="row-text"><strong>How to Make Money Online</strong><small>Free beginner guide</small></span><Icon name="external" size={18}/></a>
         <a className="row" href={AWN} target="_blank" rel="noreferrer" data-offer-id="african-wealth-network" data-cta="community_awn"><span className="row-icon"><Icon name="globe"/></span><span className="row-text"><strong>African Wealth Network</strong><small>Dr. Hauwa’s classroom for people in Africa</small></span><Icon name="external" size={18}/></a>
-        {!premium && <a className="row" href={MEMBERSHIP} target="_blank" rel="noreferrer" data-offer-id="dwn-membership" data-cta="community_home_membership"><span className="row-icon accent"><Icon name="star" filled/></span><span className="row-text"><strong>Join DWN</strong><small>Members-only channels, mentorship and 18 income pathways</small></span><Icon name="external" size={18}/></a>}
+        {!premium && <a className="row" href={MEMBERSHIP} target="_blank" rel="noreferrer" data-offer-id="dwn-membership" data-cta="community_home_membership"><span className="row-icon accent"><Icon name="star" filled/></span><span className="row-text"><strong>Join DWN</strong><small>From $27 a month · members-only channels and mentorship</small></span><Icon name="external" size={18}/></a>}
       </section>
       <section><div className="list-label">Questions</div><Faq/></section>
       <SiteFooter/>
@@ -735,7 +765,7 @@ function App() {
     {lockedSheet && <Sheet title={lockedSheet.name} onClose={() => setLockedSheet(null)}>
       <div className="locked-info"><span className="channel-avatar locked big"><Icon name="lock" size={26}/></span>
         <p>{lockedSheet.description}</p><p className="muted">This channel is for DWN members. Your access opens after the team confirms your membership.</p>
-        <a className="btn primary wide" href={MEMBERSHIP} target="_blank" rel="noreferrer" data-offer-id="dwn-membership" data-cta="community_locked_sheet">See DWN membership</a>
+        <Plans placement="community_locked"/>
         <button className="btn ghost wide" onClick={() => { setLockedSheet(null); go('admins'); }}>Already paid? Message the admins</button></div>
     </Sheet>}
 

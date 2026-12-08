@@ -1,6 +1,10 @@
 import { CONTACT_EMAIL } from '../config/contact';
 import React from 'react';
 import { m as motion } from 'framer-motion';
+import pricing from '../../content/pricing.json';
+
+const socials = pricing.socials;
+const SHORT:Record<string,string> = { tiktok:'TT', youtube:'YT', instagram:'IG', facebook:'FB', x:'X' };
 
 const Footer: React.FC = () => {
   return (
@@ -51,10 +55,8 @@ const Footer: React.FC = () => {
             </p>
 
             {/* Social icons right under brand on mobile */}
-            <div className="flex gap-3 mt-6 lg:hidden">
-              <a href="https://www.facebook.com/drhauwaphd" target="_blank" rel="noreferrer" className="w-11 h-11 rounded-full border border-ivory/20 flex items-center justify-center hover:bg-accent hover:text-dark transition-all font-bold text-xs">FB</a>
-              <a href="https://www.instagram.com/drhauwaphd?igsh=MTViejdrcXl1bXVtcA==" target="_blank" rel="noreferrer" className="w-11 h-11 rounded-full border border-ivory/20 flex items-center justify-center hover:bg-accent hover:text-dark transition-all font-bold text-xs">IG</a>
-              <a href="https://vt.tiktok.com/ZSQhPTGCW/" target="_blank" rel="noreferrer" className="w-11 h-11 rounded-full border border-ivory/20 flex items-center justify-center hover:bg-accent hover:text-dark transition-all font-bold text-xs">TT</a>
+            <div className="flex flex-wrap gap-2.5 mt-6 lg:hidden">
+              {socials.map(s => <a key={s.id} href={s.url} target="_blank" rel="noreferrer" aria-label={s.name} className="w-11 h-11 rounded-full border border-ivory/20 flex items-center justify-center hover:bg-accent hover:text-dark transition-all font-bold text-xs">{SHORT[s.id]}</a>)}
             </div>
           </div>
 
@@ -85,10 +87,8 @@ const Footer: React.FC = () => {
           {/* Connect – desktop only (mobile social moved above) */}
           <div className="hidden lg:block lg:col-span-2">
             <p className="font-bold uppercase tracking-widest text-[10px] text-accent mb-5">Connect</p>
-            <ul className="flex gap-3 mb-6">
-              <li><a href="https://www.facebook.com/drhauwaphd" target="_blank" rel="noreferrer" className="w-12 h-12 rounded-full border border-ivory/20 flex items-center justify-center hover:bg-accent hover:text-dark hover:border-accent transition-all font-bold text-sm">FB</a></li>
-              <li><a href="https://www.instagram.com/drhauwaphd?igsh=MTViejdrcXl1bXVtcA==" target="_blank" rel="noreferrer" className="w-12 h-12 rounded-full border border-ivory/20 flex items-center justify-center hover:bg-accent hover:text-dark hover:border-accent transition-all font-bold text-sm">IG</a></li>
-              <li><a href="https://vt.tiktok.com/ZSQhPTGCW/" target="_blank" rel="noreferrer" className="w-12 h-12 rounded-full border border-ivory/20 flex items-center justify-center hover:bg-accent hover:text-dark hover:border-accent transition-all font-bold text-sm">TT</a></li>
+            <ul className="flex flex-wrap gap-2 mb-6">
+              {socials.map(s => <li key={s.id}><a href={s.url} target="_blank" rel="noreferrer" aria-label={s.name} title={s.name} className="w-10 h-10 rounded-full border border-ivory/20 flex items-center justify-center hover:bg-accent hover:text-dark hover:border-accent transition-all font-bold text-xs">{SHORT[s.id]}</a></li>)}
             </ul>
             <a href="#updates" className="inline-block w-full text-center bg-ivory text-dark font-black tracking-widest uppercase text-xs py-4 rounded-xl hover:bg-accent transition-colors">
               Get Updates

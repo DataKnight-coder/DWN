@@ -14,7 +14,7 @@ const ClosingBand: React.FC = () => (
         Ready to take <span className="font-serif italic font-normal text-accent">the next step?</span>
       </h2>
       <p className="text-lg text-ivory/80 max-w-2xl mx-auto mb-8">
-        Start with the free guide, or join the paid, private community. See the price at checkout. No hype, and no promises of results.
+        Start with the free guide, or join the paid, private community. Plans from $27 a month. No hype, and no promises of results.
       </p>
       <div className="flex flex-col sm:flex-row gap-4 justify-center">
         <a href={dwn.url} data-offer-id={dwn.id} data-cta="closing_join_dwn" target="_blank" rel="noreferrer" className="bg-accent text-primary font-bold py-4 px-8 rounded-full shadow-xl hover:bg-white transition-colors">Join Diaspora Wealth Network</a>

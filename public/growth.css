@@ -43,3 +43,37 @@
 .site-footer nav button{width:max-content;border:0;background:none;color:inherit;padding:0;font:inherit;text-align:left;text-decoration:underline;cursor:pointer}
 .site-footer nav button:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 @media(max-width:600px){.site-header nav{flex-wrap:wrap;justify-content:flex-start;gap:.4rem 1rem}}
+
+/* DWN pricing: flat cards, currency tabs, one call to action per plan. */
+.pricing{margin:3rem 0;padding:clamp(1.5rem,4vw,2.5rem);border:1px solid #d8ddd6;border-radius:1.25rem;background:#fff}
+.pricing-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:1rem 2rem;margin-bottom:1.75rem}
+.pricing-head h2{font-size:clamp(1.7rem,3.2vw,2.3rem);letter-spacing:-.035em;line-height:1.1;margin:.3rem 0 .4rem}
+.pricing-head p{margin:0;color:#4f665b}
+.currency-tabs{display:inline-flex;gap:2px;padding:4px;border-radius:999px;background:#eef1ea}
+.currency-tabs button{border:0;background:none;padding:.45rem .85rem;border-radius:999px;font:700 .85rem/1 Inter,system-ui,sans-serif;color:#41574b;cursor:pointer}
+.currency-tabs button[aria-selected=true]{background:var(--primary);color:#fff}
+.plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1rem}
+.plan{position:relative;display:flex;flex-direction:column;padding:1.5rem;border:1.5px solid #d8ddd6;border-radius:1rem;background:#fbfaf7}
+.plan.featured{border:2px solid var(--primary);background:#fff}
+.plan-badge{position:absolute;top:-.8rem;left:1.25rem;background:var(--accent);color:var(--primary);font-size:.7rem;font-weight:900;letter-spacing:.08em;text-transform:uppercase;padding:.3rem .7rem;border-radius:999px}
+.plan h3{font-size:1.15rem;margin:0}
+.plan-billing{margin:.2rem 0 0;color:#5b7066;font-size:.88rem}
+.plan-price{display:flex;align-items:baseline;gap:.4rem;margin:1.2rem 0 0}
+.plan-price span{font-size:clamp(2.3rem,4vw,2.9rem);font-weight:900;letter-spacing:-.04em;font-variant-numeric:tabular-nums;color:var(--primary)}
+.plan-price small{color:#5b7066;font-weight:600}
+.plan-note{margin:.2rem 0 1.4rem;color:#5b7066;font-size:.88rem;min-height:1.3em}
+.plan .button{margin:auto 0 0;text-align:center}
+.plan .button.alt{background:#fff;color:var(--primary);border:2px solid var(--primary);margin-left:0;display:block}
+.plan .button.alt:hover{background:var(--primary);color:#fff}
+.pricing-fine{margin:1.2rem 0 0;font-size:.8rem;color:#5b7066}
+.selfany-notice{display:flex;flex-wrap:wrap;gap:1.25rem 2rem;align-items:center;justify-content:space-between;margin:0 0 3rem;padding:1.5rem 1.75rem;border-radius:1.25rem;background:var(--primary);color:var(--ivory)}
+.selfany-notice .eyebrow{color:var(--accent);margin:0}
+.selfany-notice h2{margin:.3rem 0 .4rem;font-size:1.45rem;letter-spacing:-.03em;color:#fff}
+.selfany-notice p{margin:0;max-width:44rem;color:#d3ddd5}
+.selfany-actions{display:flex;flex-wrap:wrap;gap:.6rem}
+.selfany-notice .button{background:var(--accent);color:var(--primary)}
+.selfany-notice .button.alt{background:transparent;color:#fff;border:2px solid rgba(244,241,234,.5);margin-left:0}
+.footer-social{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:.5rem}
+.footer-social a{padding:.45rem .9rem;border:1px solid rgba(244,241,234,.25);border-radius:999px;font-size:.85rem;text-decoration:none;color:var(--ivory)}
+.footer-social a:hover{background:var(--accent);color:var(--primary);border-color:var(--accent)}
+@media(max-width:800px){.plans{grid-template-columns:1fr}.plan.featured{order:-1}.pricing{margin:2rem 0}}

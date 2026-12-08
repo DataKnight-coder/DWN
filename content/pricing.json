@@ -1,0 +1,32 @@
+{
+  "_note": "DWN membership prices. The single source for the website, DWN page, blog and community. Change prices here only.",
+  "name": "The Diaspora Wealth Network (DWN)",
+  "tagline": "A global community for immigrants to learn, earn, invest and build wealth.",
+  "includes": "Community access and mentorship across 18 income streams",
+  "checkout": "https://selfany.com/thedwn",
+  "cta": "Become a proud member",
+  "currencies": [
+    { "code": "USD", "label": "US$", "symbol": "$" },
+    { "code": "GBP", "label": "£", "symbol": "£" },
+    { "code": "EUR", "label": "€", "symbol": "€" },
+    { "code": "CAD", "label": "CA$", "symbol": "CA$" }
+  ],
+  "plans": [
+    { "id": "monthly", "name": "Monthly", "billing": "Billed every month", "prices": { "USD": "27", "GBP": "24", "EUR": "27", "CAD": "39" }, "per": "/month", "perMonth": null },
+    { "id": "annual", "name": "Annual", "billing": "Billed every 12 months", "prices": { "USD": "197", "GBP": "174", "EUR": "197", "CAD": "297" }, "per": "/year", "perMonth": { "USD": "16.42", "GBP": "14.50", "EUR": "16.42", "CAD": "24.75" }, "featured": true, "badge": "Best value" },
+    { "id": "lifetime", "name": "Lifetime", "billing": "One-time purchase", "prices": { "USD": "497", "GBP": "449", "EUR": "497", "CAD": "758" }, "per": "once", "perMonth": null }
+  ],
+  "socials": [
+    { "id": "tiktok", "name": "TikTok", "url": "https://www.tiktok.com/@drhauwaphd" },
+    { "id": "youtube", "name": "YouTube", "url": "https://youtube.com/@drphauwaphd" },
+    { "id": "instagram", "name": "Instagram", "url": "https://www.instagram.com/drhauwaphd" },
+    { "id": "facebook", "name": "Facebook", "url": "https://www.facebook.com/share/1FQe8S6Xix/" },
+    { "id": "x", "name": "X", "url": "https://x.com/1drhauwaphd" }
+  ],
+  "selfany": {
+    "title": "We have moved to Selfany",
+    "text": "The DWN WhatsApp and Telegram groups are closed. Member updates, questions and activities now happen on Selfany and in the DWN community.",
+    "guide": "https://drive.google.com/file/d/1e7-wbxjTJt6Pw0uDJCPXl_IeyvnYFti-/view?usp=sharing",
+    "guideLabel": "How to connect on Selfany"
+  }
+}
