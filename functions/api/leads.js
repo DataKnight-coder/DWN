@@ -1,5 +1,6 @@
 import { cleanLead, json, limitRequest, saveLead } from '../../server/crm.mjs';
 import { sendServiceEmail } from '../../server/email.mjs';
+import { pushLead } from '../../server/highlevel.mjs';
 
 export async function onRequestPost({ request, env, waitUntil }) {
   if (!env.DB || !env.RATE_LIMIT_SALT) return json({ error: 'Lead intake is temporarily unavailable.' }, 503);
@@ -29,6 +30,9 @@ export async function onRequestPost({ request, env, waitUntil }) {
     if (!result.duplicate) {
       const sending = sendServiceEmail(env, lead);
       if (typeof waitUntil === 'function') waitUntil(sending);
+      // Optional HighLevel mirror: off unless configured, consented leads only, never blocks the response.
+      const mirroring = pushLead(env, lead);
+      if (typeof waitUntil === 'function') waitUntil(mirroring);
     }
     return json({ ok: true, duplicate: result.duplicate }, 201);
   } catch (error) {
