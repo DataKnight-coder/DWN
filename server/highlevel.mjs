@@ -55,8 +55,8 @@ export function contactBody(lead, locationId) {
     email: lead.email,
     firstName: lead.firstName || undefined,
     source: 'drhauwaphd.ca',
-    tags: tagsFor(lead),
-    customFields: values.filter(([, value]) => value).map(([id, field_value]) => ({ id, field_value })),
+    // No tags here: the upsert would overwrite every tag the contact already has. Tags go through "add tags" below.
+    customFields: values.filter(([, value]) => value).map(([id, fieldValue]) => ({ id, fieldValue })),
   };
 }
 
@@ -73,6 +73,11 @@ export async function pushLead(env, lead, fetchImpl = fetch) {
     if (!res.ok) { console.error('HighLevel contact failed', res.status); return 'failed'; }
     const data = await res.json();
     const contactId = data?.contact?.id;
+    if (contactId) {
+      // Adds tags without removing the ones already on the contact.
+      const tagged = await fetchImpl(`${API}/contacts/${encodeURIComponent(contactId)}/tags`, { method: 'POST', headers, body: JSON.stringify({ tags: tagsFor(lead) }) });
+      if (!tagged.ok) console.error('HighLevel tags failed', tagged.status);
+    }
     if (contactId && data.new !== false) {
       const opp = await fetchImpl(`${API}/opportunities/upsert`, { method: 'POST', headers, body: JSON.stringify({
         locationId, contactId, pipelineId: HL.pipelineId, pipelineStageId: HL.newLeadStageId,

@@ -20,6 +20,7 @@ test('tags and fields follow the lead', () => {
   const body = contactBody(lead, 'loc');
   assert.equal(body.email, 'a@example.com');
   assert.equal(body.customFields.length, 5);
+  assert.equal(body.tags, undefined);
   assert.ok(!JSON.stringify(body).includes('phone'));
 });
 
@@ -41,6 +42,15 @@ test('a new consented lead creates a contact then an opportunity', async () => {
   const urls = [];
   const f = async url => { urls.push(url); return { ok: true, json: async () => ({ new: true, contact: { id: 'c1' } }) }; };
   assert.equal(await pushLead(env, lead, f), 'sent');
-  assert.equal(urls.length, 2);
-  assert.ok(urls[0].endsWith('/contacts/upsert') && urls[1].endsWith('/opportunities/upsert'));
+  assert.equal(urls.length, 3);
+  assert.ok(urls[0].endsWith('/contacts/upsert') && urls[1].endsWith('/contacts/c1/tags') && urls[2].endsWith('/opportunities/upsert'));
+});
+
+test('a returning contact keeps its tags and gets no second pipeline card', async () => {
+  const calls = [];
+  const f = async (url, init) => { calls.push({ url, body: init.body }); return { ok: true, json: async () => ({ new: false, contact: { id: 'c1' } }) }; };
+  assert.equal(await pushLead(env, lead, f), 'sent');
+  assert.equal(calls.length, 2);
+  assert.ok(!calls[0].body.includes('"tags"'), 'upsert must not send tags (it would overwrite them)');
+  assert.ok(calls[1].url.endsWith('/contacts/c1/tags'));
 });
