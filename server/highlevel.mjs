@@ -60,6 +60,27 @@ export function contactBody(lead, locationId) {
   };
 }
 
+// Tells HighLevel "do not email" for an address that unsubscribed or was suppressed on the website.
+// Same guards as pushLead: off unless configured, never throws, never blocks the unsubscribe itself.
+export async function suppressInHighLevel(env, email, fetchImpl = fetch) {
+  if (!highlevelEnabled(env)) return 'skipped';
+  const headers = { Authorization: `Bearer ${env.HIGHLEVEL_TOKEN}`, Version: VERSION, 'Content-Type': 'application/json' };
+  try {
+    const res = await fetchImpl(`${API}/contacts/upsert`, { method: 'POST', headers, body: JSON.stringify({
+      locationId: env.HIGHLEVEL_LOCATION_ID, email,
+      dndSettings: { email: { status: 'active', message: 'Unsubscribed on drhauwaphd.ca', code: 'OPTED_OUT' } },
+    }) });
+    if (!res.ok) { console.error('HighLevel suppression failed', res.status); return 'failed'; }
+    const data = await res.json();
+    const contactId = data?.contact?.id;
+    if (contactId) await fetchImpl(`${API}/contacts/${encodeURIComponent(contactId)}/tags`, { method: 'POST', headers, body: JSON.stringify({ tags: ['unsubscribed'] }) });
+    return 'sent';
+  } catch (error) {
+    console.error('HighLevel suppression failed', error?.message);
+    return 'failed';
+  }
+}
+
 export async function pushLead(env, lead, fetchImpl = fetch) {
   if (!highlevelEnabled(env) || !lead.marketingConsent) return 'skipped';
   if (env.DB) {

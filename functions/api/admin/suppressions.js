@@ -1,5 +1,6 @@
 import { authorize } from '../../../server/access.mjs';
 import { json } from '../../../server/crm.mjs';
+import { suppressInHighLevel } from '../../../server/highlevel.mjs';
 
 export async function onRequestPost(context) {
   const auth = await authorize(context);
@@ -18,5 +19,7 @@ export async function onRequestPost(context) {
     context.env.DB.prepare('INSERT INTO audit_log(id,actor,action,target_type,target_id) VALUES(?,?,?,?,?)')
       .bind(crypto.randomUUID(), auth.actor.email, 'suppress_email', 'contact', email),
   ]);
+  const syncing = suppressInHighLevel(context.env, email);
+  if (typeof context.waitUntil === 'function') context.waitUntil(syncing);
   return json({ suppressed: true });
 }

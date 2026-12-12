@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pushLead, tagsFor, contactBody, highlevelEnabled } from '../server/highlevel.mjs';
+import { pushLead, tagsFor, contactBody, highlevelEnabled, suppressInHighLevel } from '../server/highlevel.mjs';
+
+test('unsubscribe sync marks the contact do-not-email, and does nothing when off', async () => {
+  const calls = [];
+  const f = async (url, init) => { calls.push({ url, body: init.body }); return { ok: true, json: async () => ({ contact: { id: 'c9' } }) }; };
+  const on = { HIGHLEVEL_ENABLED: 'true', HIGHLEVEL_TOKEN: 't', HIGHLEVEL_LOCATION_ID: 'loc' };
+  assert.equal(await suppressInHighLevel({}, 'a@example.com', f), 'skipped');
+  assert.equal(calls.length, 0);
+  assert.equal(await suppressInHighLevel(on, 'a@example.com', f), 'sent');
+  assert.ok(calls[0].body.includes('"OPTED_OUT"') && calls[0].body.includes('"active"'));
+  assert.ok(calls[1].url.endsWith('/contacts/c9/tags'));
+  assert.equal(await suppressInHighLevel(on, 'a@example.com', async () => { throw new Error('x'); }), 'failed');
+});
 
 const lead = { email: 'a@example.com', firstName: 'Ada', source: 'free_guide_popup', interest: 'Real Estate',
   landingPage: '/blog/x', marketingConsent: true,
