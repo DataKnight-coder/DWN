@@ -422,7 +422,23 @@ test('welcome sequence sends approved copy only to consented, unsuppressed conta
   const third = sent[sent.length - 1];
   assert.equal(third.to[0], 'ai@example.com'); assert.equal(third.subject, 'Build with others, not alone');
   assert.match(third.html, /selfany\.com\/thedwn/); assert.match(third.html, /not a promise of any result/);
-  // The sequence ends: no email 4, no repeats.
+  // Email 4 (a free guide for the interest) is due 3 days after email 3, and not before.
+  assert.equal((await runSequence(env, new Date('2026-11-17T13:00:00Z'), fetchStub)).sent, 0);
+  const day8 = new Date('2026-11-18T13:00:00Z');
+  assert.equal((await runSequence(env, day8, fetchStub)).sent, 1);
+  const fourth = sent[sent.length - 1];
+  assert.equal(fourth.to[0], 'ai@example.com'); assert.equal(fourth.subject, 'A free guide picked for your interest');
+  assert.match(fourth.html, /ai-training-job-scams/); assert.match(fourth.html, /#unsubscribe/);
+  assert.doesNotMatch(fourth.html + fourth.text, /\$|price of|guaranteed income/i);
+  // Email 5 (invitation to DWN) is due 4 days after email 4.
+  assert.equal((await runSequence(env, new Date('2026-11-21T13:00:00Z'), fetchStub)).sent, 0);
+  const day12 = new Date('2026-11-22T13:00:00Z');
+  assert.equal((await runSequence(env, day12, fetchStub)).sent, 1);
+  const fifth = sent[sent.length - 1];
+  assert.equal(fifth.subject, 'Is the community right for you?');
+  assert.match(fifth.html, /AI skills/); assert.match(fifth.html, /selfany\.com\/thedwn/); assert.match(fifth.html, /not a promise of any result/);
+  assert.match(fifth.html, /1 Main St, City, ON A1A 1A1/); assert.match(fifth.html, /#unsubscribe/);
+  // The sequence ends: no email 6, no repeats.
   assert.equal((await runSequence(env, new Date('2026-12-30T00:00:00Z'), fetchStub)).sent, 0);
   sqlite.close();
 });
