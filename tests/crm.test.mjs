@@ -476,3 +476,25 @@ test('welcome emails escape names and the cron endpoint rejects wrong secrets', 
   const call = secret => cron({ request: new Request('https://drhauwaphd.ca/api/cron/sequence', { method: 'POST', headers: secret ? { 'X-Cron-Secret': secret } : {} }), env: { CRON_SECRET: 'right', DB: {} } });
   assert.equal((await call('')).status, 403); assert.equal((await call('wrong')).status, 403);
 });
+
+test('people who already joined DWN get no more sales emails, and others still do', async () => {
+  const { sqlite, db } = database();
+  sqlite.exec(readFileSync(new URL('../migrations/0007_community.sql', import.meta.url), 'utf8'));
+  for (const email of ['member@example.com', 'expired@example.com', 'lead@example.com'])
+    await saveLead(db, cleanLead({ email, firstName: 'M', source: 'free_guide_popup', requestId: crypto.randomUUID(), interest: 'AI', marketingConsent: true }));
+  sqlite.prepare("UPDATE contacts SET consent_at='2026-11-10T12:00:00.000Z'").run();
+  const addMember = (email, status, expires) => {
+    const id = crypto.randomUUID();
+    sqlite.prepare("INSERT INTO community_users(id,email,display_name,verified_at) VALUES(?,?,?,?)").run(id, email, 'M', '2026-11-01T00:00:00Z');
+    sqlite.prepare(`INSERT INTO community_memberships(id,user_id,payment_reference,period_months,starts_at,expires_at,status,verified_by,verified_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`).run(crypto.randomUUID(), id, `ref-${email}`, 1, '2026-11-01T00:00:00Z', expires, status, 'a@b.co', '2026-11-01T00:00:00Z');
+  };
+  addMember('member@example.com', 'active', '2027-12-01T00:00:00Z');
+  addMember('expired@example.com', 'revoked', '2027-12-01T00:00:00Z');
+  const to = [];
+  const stub = async (url, init) => { to.push(JSON.parse(init.body).to[0]); return Response.json({ id: 'x' }); };
+  const env = { DB: db, SEQUENCE_ENABLED: 'true', EMAIL_SENDING_ENABLED: 'true', RESEND_API_KEY: 'k', EMAIL_POSTAL_ADDRESS: 'Addr', SEQUENCE_SINCE: '2026-11-01T00:00:00Z' };
+  await runSequence(env, new Date('2026-11-13T00:00:00Z'), stub);
+  assert.deepEqual(to.sort(), ['expired@example.com', 'lead@example.com']);
+  sqlite.close();
+});

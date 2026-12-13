@@ -118,7 +118,24 @@ export function sequenceState(env) {
   return String(env.SEQUENCE_TEST_ALLOWLIST || '').trim() ? 'on_test_allowlist_only' : 'on';
 }
 
-const dueSql = (previous) => `
+// People who already joined DWN (an active, paid community membership recorded in the admin) get no more sales emails.
+// The tables are probed first so a missing table can never stop the sequence for everyone else.
+async function memberExclusions(db, nowIso) {
+  const parts = [], args = [];
+  try {
+    await db.prepare('SELECT 1 FROM community_memberships LIMIT 1').first();
+    parts.push(`AND NOT EXISTS (SELECT 1 FROM community_users u JOIN community_memberships m ON m.user_id=u.id
+      WHERE lower(u.email)=lower(c.email) AND m.status='active' AND m.starts_at<=? AND m.expires_at>?)`);
+    args.push(nowIso, nowIso);
+  } catch { /* community tables not present: nothing to exclude */ }
+  try {
+    await db.prepare('SELECT 1 FROM memberships LIMIT 1').first();
+    parts.push(`AND NOT EXISTS (SELECT 1 FROM memberships ms WHERE ms.contact_id=c.id AND ms.status IN ('active','renewed'))`);
+  } catch { /* none */ }
+  return { sql: parts.join('\n    '), args };
+}
+
+const dueSql = (previous, exclusions = '') => `
   SELECT c.id, c.email, c.first_name, c.consent_at,
     (SELECT json_extract(e.details_json,'$.interest') FROM crm_events e
        WHERE e.contact_id=c.id AND e.source='free_guide_popup' ORDER BY e.created_at DESC LIMIT 1) AS interest
@@ -128,6 +145,7 @@ const dueSql = (previous) => `
     AND NOT EXISTS (SELECT 1 FROM suppressions s WHERE s.email=c.email)
     AND NOT EXISTS (SELECT 1 FROM email_log l WHERE l.contact_id=c.id AND l.template=? AND l.status='sent')
     AND (SELECT COUNT(*) FROM email_log l WHERE l.contact_id=c.id AND l.template=? AND l.status='failed')<${MAX_FAILED_ATTEMPTS}
+    ${exclusions}
     ${previous}
   ORDER BY c.consent_at LIMIT ${BATCH}`;
 
@@ -137,14 +155,17 @@ export async function runSequence(env, now = new Date(), fetchImpl = fetch) {
   const since = new Date(env.SEQUENCE_SINCE).toISOString();
   const allow = String(env.SEQUENCE_TEST_ALLOWLIST || '').toLowerCase().split(',').map(item => item.trim()).filter(Boolean);
   const totals = { state, sent: 0, failed: 0, skipped: 0 };
+  const ex = await memberExclusions(env.DB, now.toISOString());
+  const dueFor = (previous) => dueSql(previous, ex.sql);
+  const argsFor = (template, cutoff) => [since, template, template, ...ex.args, cutoff];
   const steps = [
-    { template: 'welcome_2', sql: dueSql('AND c.consent_at<=?'), args: [since, 'welcome_2', 'welcome_2', new Date(now - 2 * DAY).toISOString()] },
-    { template: 'welcome_3', sql: dueSql(`AND EXISTS (SELECT 1 FROM email_log p WHERE p.contact_id=c.id AND p.template='welcome_2' AND p.status='sent' AND p.created_at<=?)`),
-      args: [since, 'welcome_3', 'welcome_3', new Date(now - 3 * DAY).toISOString()] },
-    { template: 'welcome_4', sql: dueSql(`AND EXISTS (SELECT 1 FROM email_log p WHERE p.contact_id=c.id AND p.template='welcome_3' AND p.status='sent' AND p.created_at<=?)`),
-      args: [since, 'welcome_4', 'welcome_4', new Date(now - 3 * DAY).toISOString()] },
-    { template: 'welcome_5', sql: dueSql(`AND EXISTS (SELECT 1 FROM email_log p WHERE p.contact_id=c.id AND p.template='welcome_4' AND p.status='sent' AND p.created_at<=?)`),
-      args: [since, 'welcome_5', 'welcome_5', new Date(now - 4 * DAY).toISOString()] },
+    { template: 'welcome_2', sql: dueFor('AND c.consent_at<=?'), args: argsFor('welcome_2', new Date(now - 2 * DAY).toISOString()) },
+    { template: 'welcome_3', sql: dueFor(`AND EXISTS (SELECT 1 FROM email_log p WHERE p.contact_id=c.id AND p.template='welcome_2' AND p.status='sent' AND p.created_at<=?)`),
+      args: argsFor('welcome_3', new Date(now - 3 * DAY).toISOString()) },
+    { template: 'welcome_4', sql: dueFor(`AND EXISTS (SELECT 1 FROM email_log p WHERE p.contact_id=c.id AND p.template='welcome_3' AND p.status='sent' AND p.created_at<=?)`),
+      args: argsFor('welcome_4', new Date(now - 3 * DAY).toISOString()) },
+    { template: 'welcome_5', sql: dueFor(`AND EXISTS (SELECT 1 FROM email_log p WHERE p.contact_id=c.id AND p.template='welcome_4' AND p.status='sent' AND p.created_at<=?)`),
+      args: argsFor('welcome_5', new Date(now - 4 * DAY).toISOString()) },
   ];
   for (const step of steps) {
     const { results } = await env.DB.prepare(step.sql).bind(...step.args).all();
