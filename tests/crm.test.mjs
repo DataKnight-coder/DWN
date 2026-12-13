@@ -435,8 +435,11 @@ test('welcome sequence sends approved copy only to consented, unsuppressed conta
   const day12 = new Date('2026-11-22T13:00:00Z');
   assert.equal((await runSequence(env, day12, fetchStub)).sent, 1);
   const fifth = sent[sent.length - 1];
-  assert.equal(fifth.subject, 'Is the community right for you?');
-  assert.match(fifth.html, /AI skills/); assert.match(fifth.html, /selfany\.com\/thedwn/); assert.match(fifth.html, /not a promise of any result/);
+  assert.equal(fifth.subject, 'Want to talk it through?');
+  assert.match(fifth.html, /AI skills/); assert.match(fifth.html, /oneononewithdrhauwa/); assert.match(fifth.html, /selfany\.com\/thedwn/); assert.match(fifth.html, /not a promise of any result/);
+  assert.match(fifth.html, /price at checkout/); assert.doesNotMatch(fifth.html + fifth.text, /\$\d/);
+  const community = renderWelcome('welcome_5', { firstName: 'Z', interest: 'DWN Membership', postalAddress: 'Addr' });
+  assert.equal(community.subject, 'Is the community right for you?'); assert.match(community.html, /selfany\.com\/thedwn/);
   assert.match(fifth.html, /1 Main St, City, ON A1A 1A1/); assert.match(fifth.html, /#unsubscribe/);
   // The sequence ends: no email 6, no repeats.
   assert.equal((await runSequence(env, new Date('2026-12-30T00:00:00Z'), fetchStub)).sent, 0);

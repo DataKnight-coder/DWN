@@ -39,6 +39,7 @@ const topicNames = {
   'Cybersecurity': 'building a career in Canada', 'Real Estate': 'real estate and housing costs', 'Personal Mentorship': 'mentorship',
 };
 const MASTERCLASS_URL = 'https://selfany.com/w/DrHauwaPhD1';
+const SESSION_URL = 'https://selfany.com/oneononewithdrhauwa';
 
 export function renderWelcome(template, { firstName, interest, postalAddress }) {
   const name = esc((firstName || '').trim() || 'there');
@@ -66,13 +67,25 @@ export function renderWelcome(template, { firstName, interest, postalAddress }) 
     cta = { label: block.label, url: block.url };
   } else if (template === 'welcome_5') {
     const topic = topicNames[interest] || topicNames['Digital Income'];
-    subject = 'Is the community right for you?';
-    heading = 'Is the community right for you?';
-    paragraphs = [`Hi ${name},`,
-      `You showed interest in ${esc(topic)}. The Diaspora Wealth Network is a community with education and mentorship, and it explores 18 income pathways, so you do not have to work it out alone.`,
-      'It is not for everyone, and it is not a promise of any result; outcomes vary by person. You can see the details and the price at checkout, and decide in your own time.'];
-    cta = { label: 'See the DWN details', url: 'https://selfany.com/thedwn' };
-    extra = `Not ready? The <a href="${MASTERCLASS_URL}" style="color:#0E3328;">free masterclass</a> is a no-cost way to learn more first. This is the last email in this series.`;
+    if (interest === 'DWN Membership') {
+      // They asked about the community itself, so the invitation stays community-first.
+      subject = 'Is the community right for you?';
+      heading = 'Is the community right for you?';
+      paragraphs = [`Hi ${name},`,
+        `You showed interest in ${esc(topic)}. It is a community with education and mentorship, and it explores 18 income pathways, so you do not have to work it out alone.`,
+        'It is not for everyone, and it is not a promise of any result; outcomes vary by person. You can see the details and the price at checkout, and decide in your own time.'];
+      cta = { label: 'See the DWN details', url: 'https://selfany.com/thedwn' };
+      extra = `Prefer to talk it through first? <a href="${SESSION_URL}" style="color:#0E3328;">Book a one-on-one strategy session</a>, or try the <a href="${MASTERCLASS_URL}" style="color:#0E3328;">free masterclass</a>. This is the last email in this series.`;
+    } else {
+      // Everyone else is invited to talk it through one-on-one, framed by their interest.
+      subject = 'Want to talk it through?';
+      heading = 'Want to talk it through?';
+      paragraphs = [`Hi ${name},`,
+        `You showed interest in ${esc(topic)}. A one-on-one strategy session with Dr. Hauwa gives personalized guidance on opportunities and a growth strategy that fits your situation.`,
+        'It is a paid session, and you can see the price at checkout. It is guidance, not a promise of any result; outcomes vary by person.'];
+      cta = { label: 'Book a Strategy Session', url: SESSION_URL };
+      extra = `You can also look at the <a href="https://selfany.com/thedwn" style="color:#0E3328;">Diaspora Wealth Network community</a> or the <a href="${MASTERCLASS_URL}" style="color:#0E3328;">free masterclass</a>. This is the last email in this series.`;
+    }
   } else throw new Error(`Unknown sequence template: ${template}`);
   const addr = esc(postalAddress);
   const footer = `You are receiving this because you asked for DWN news and offers when you requested the free guide at <a href="https://drhauwaphd.ca" style="color:#0E3328;">drhauwaphd.ca</a>.<br>${addr} · <a href="${UNSUBSCRIBE_URL}" style="color:#0E3328;">Unsubscribe</a>`;
@@ -91,7 +104,7 @@ ${extra ? `<p style="margin:18px 0 0;font-size:15px;line-height:1.5;color:#3b4a4
   const plainParas = paragraphs.map(p => p.replace(/&amp;/g, '&').replace(/&#39;/g, "'")).join('\n\n');
   const text = [plainParas, `${cta.label}: ${cta.url}`,
     template === 'welcome_3' ? `If DWN is not right for you, the free masterclass is a no-cost way to learn more: ${MASTERCLASS_URL}` : '',
-    template === 'welcome_5' ? `Not ready? The free masterclass is a no-cost way to learn more first: ${MASTERCLASS_URL}\nThis is the last email in this series.` : '',
+    template === 'welcome_5' ? `Other options: the DWN community https://selfany.com/thedwn or the free masterclass ${MASTERCLASS_URL}\nThis is the last email in this series.` : '',
     'Dr. Hauwa | Diaspora Wealth Network',
     `You are receiving this because you asked for DWN news and offers when you requested the free guide at drhauwaphd.ca.\n${postalAddress}\nUnsubscribe: ${UNSUBSCRIBE_URL}`].filter(Boolean).join('\n\n');
   return { subject, html, text };
