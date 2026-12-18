@@ -1,6 +1,7 @@
 // Welcome email sequence (marketing). Sends ONLY to contacts who ticked the optional marketing box on the
 // free-guide popup, only after that consent was recorded, and never to suppressed addresses.
-// Email 2 is due 2 days after consent; email 3 is due 3 days after email 2 was sent; then it stops.
+// Email 2 is due 2 days after consent; email 3 is due 3 days after email 2 was sent; email 4 (a free guide matched
+// to the interest) 3 days after email 3; email 5 (invitation to DWN) 4 days after email 4; then it stops.
 // Everything is OFF unless every guard below passes. See EMAIL_TEMPLATES.md.
 
 const FROM_DEFAULT = 'Dr. Hauwa | Diaspora Wealth Network <hello@mail.drhauwaphd.ca>';
@@ -23,6 +24,23 @@ const interestBlocks = {
 };
 const fallbackBlock = interestBlocks['Digital Income'];
 
+// Email 4: one free guide matched to the interest the person chose. Free resources only, no offers.
+const guideBlocks = {
+  'AI': { text: 'Interest in AI work is high, and so are the scams. Read how to spot them before you spend time or money.', label: 'Read the guide', url: 'https://drhauwaphd.ca/blog/ai-training-job-scams/' },
+  'Digital Income': { text: 'Start with a skill you already have. This free guide explains how to think about turning it into online income. Nothing is guaranteed and results vary.', label: 'Read the guide', url: 'https://drhauwaphd.ca/blog/monetize-your-skills-online/' },
+  'DWN Membership': { text: 'Before you decide anything, this free guide covers the money basics for building wealth as an immigrant in Canada.', label: 'Read the guide', url: 'https://drhauwaphd.ca/blog/build-wealth-as-an-immigrant-in-canada/' },
+  'Cybersecurity': { text: 'If you are working towards a Canadian career, start with a resume that fits the Canadian format.', label: 'Read the guide', url: 'https://drhauwaphd.ca/blog/canadian-resume-format-newcomers/' },
+  'Real Estate': { text: 'A free beginner guide to real estate investing in Canada, written for newcomers. It is educational only and results vary.', label: 'Read the guide', url: 'https://drhauwaphd.ca/blog/start-real-estate-investing-canada/' },
+  'Personal Mentorship': { text: 'Before a one-on-one session, this free guide covers the money basics for building wealth as an immigrant in Canada.', label: 'Read the guide', url: 'https://drhauwaphd.ca/blog/build-wealth-as-an-immigrant-in-canada/' },
+};
+// Email 5: how the person's interest is named when we invite them to DWN.
+const topicNames = {
+  'AI': 'AI skills', 'Digital Income': 'earning online', 'DWN Membership': 'the Diaspora Wealth Network',
+  'Cybersecurity': 'building a career in Canada', 'Real Estate': 'real estate and housing costs', 'Personal Mentorship': 'mentorship',
+};
+const MASTERCLASS_URL = 'https://selfany.com/w/DrHauwaPhD1';
+const SESSION_URL = 'https://selfany.com/oneononewithdrhauwa';
+
 export function renderWelcome(template, { firstName, interest, postalAddress }) {
   const name = esc((firstName || '').trim() || 'there');
   let subject, heading, paragraphs, cta, extra = '';
@@ -40,7 +58,34 @@ export function renderWelcome(template, { firstName, interest, postalAddress }) 
     paragraphs = [`Hi ${name},`,
       'Progress is easier with people who understand your situation. The Diaspora Wealth Network is a community with education and mentorship, and it explores 18 income pathways. It is not a promise of any result; outcomes vary by person.'];
     cta = { label: 'Become a DWN Member', url: 'https://selfany.com/thedwn' };
-    extra = 'If DWN is not right for you, the <a href="https://selfany.com/w/DrHauwaPhD1" style="color:#0E3328;">free masterclass</a> is a no-cost way to learn more.';
+    extra = `If DWN is not right for you, the <a href="${MASTERCLASS_URL}" style="color:#0E3328;">free masterclass</a> is a no-cost way to learn more.`;
+  } else if (template === 'welcome_4') {
+    const block = guideBlocks[interest] || guideBlocks['Digital Income'];
+    subject = 'A free guide picked for your interest';
+    heading = 'A free guide picked for your interest';
+    paragraphs = [`Hi ${name},`, esc(block.text), 'It is free, and you can read it in a few minutes. Reply to this email if you have a question.'];
+    cta = { label: block.label, url: block.url };
+  } else if (template === 'welcome_5') {
+    const topic = topicNames[interest] || topicNames['Digital Income'];
+    if (interest === 'DWN Membership') {
+      // They asked about the community itself, so the invitation stays community-first.
+      subject = 'Is the community right for you?';
+      heading = 'Is the community right for you?';
+      paragraphs = [`Hi ${name},`,
+        `You showed interest in ${esc(topic)}. It is a community with education and mentorship, and it explores 18 income pathways, so you do not have to work it out alone.`,
+        'It is not for everyone, and it is not a promise of any result; outcomes vary by person. You can see the details and the price at checkout, and decide in your own time.'];
+      cta = { label: 'See the DWN details', url: 'https://selfany.com/thedwn' };
+      extra = `Prefer to talk it through first? <a href="${SESSION_URL}" style="color:#0E3328;">Book a one-on-one strategy session</a>, or try the <a href="${MASTERCLASS_URL}" style="color:#0E3328;">free masterclass</a>. This is the last email in this series.`;
+    } else {
+      // Everyone else is invited to talk it through one-on-one, framed by their interest.
+      subject = 'Want to talk it through?';
+      heading = 'Want to talk it through?';
+      paragraphs = [`Hi ${name},`,
+        `You showed interest in ${esc(topic)}. A one-on-one strategy session with Dr. Hauwa gives personalized guidance on opportunities and a growth strategy that fits your situation.`,
+        'It is a paid session, and you can see the price at checkout. It is guidance, not a promise of any result; outcomes vary by person.'];
+      cta = { label: 'Book a Strategy Session', url: SESSION_URL };
+      extra = `You can also look at the <a href="https://selfany.com/thedwn" style="color:#0E3328;">Diaspora Wealth Network community</a> or the <a href="${MASTERCLASS_URL}" style="color:#0E3328;">free masterclass</a>. This is the last email in this series.`;
+    }
   } else throw new Error(`Unknown sequence template: ${template}`);
   const addr = esc(postalAddress);
   const footer = `You are receiving this because you asked for DWN news and offers when you requested the free guide at <a href="https://drhauwaphd.ca" style="color:#0E3328;">drhauwaphd.ca</a>.<br>${addr} · <a href="${UNSUBSCRIBE_URL}" style="color:#0E3328;">Unsubscribe</a>`;
@@ -58,7 +103,8 @@ ${extra ? `<p style="margin:18px 0 0;font-size:15px;line-height:1.5;color:#3b4a4
 </table></td></tr></table></body></html>`;
   const plainParas = paragraphs.map(p => p.replace(/&amp;/g, '&').replace(/&#39;/g, "'")).join('\n\n');
   const text = [plainParas, `${cta.label}: ${cta.url}`,
-    template === 'welcome_3' ? 'If DWN is not right for you, the free masterclass is a no-cost way to learn more: https://selfany.com/w/DrHauwaPhD1' : '',
+    template === 'welcome_3' ? `If DWN is not right for you, the free masterclass is a no-cost way to learn more: ${MASTERCLASS_URL}` : '',
+    template === 'welcome_5' ? `Other options: the DWN community https://selfany.com/thedwn or the free masterclass ${MASTERCLASS_URL}\nThis is the last email in this series.` : '',
     'Dr. Hauwa | Diaspora Wealth Network',
     `You are receiving this because you asked for DWN news and offers when you requested the free guide at drhauwaphd.ca.\n${postalAddress}\nUnsubscribe: ${UNSUBSCRIBE_URL}`].filter(Boolean).join('\n\n');
   return { subject, html, text };
@@ -72,7 +118,24 @@ export function sequenceState(env) {
   return String(env.SEQUENCE_TEST_ALLOWLIST || '').trim() ? 'on_test_allowlist_only' : 'on';
 }
 
-const dueSql = (previous) => `
+// People who already joined DWN (an active, paid community membership recorded in the admin) get no more sales emails.
+// The tables are probed first so a missing table can never stop the sequence for everyone else.
+async function memberExclusions(db, nowIso) {
+  const parts = [], args = [];
+  try {
+    await db.prepare('SELECT 1 FROM community_memberships LIMIT 1').first();
+    parts.push(`AND NOT EXISTS (SELECT 1 FROM community_users u JOIN community_memberships m ON m.user_id=u.id
+      WHERE lower(u.email)=lower(c.email) AND m.status='active' AND m.starts_at<=? AND m.expires_at>?)`);
+    args.push(nowIso, nowIso);
+  } catch { /* community tables not present: nothing to exclude */ }
+  try {
+    await db.prepare('SELECT 1 FROM memberships LIMIT 1').first();
+    parts.push(`AND NOT EXISTS (SELECT 1 FROM memberships ms WHERE ms.contact_id=c.id AND ms.status IN ('active','renewed'))`);
+  } catch { /* none */ }
+  return { sql: parts.join('\n    '), args };
+}
+
+const dueSql = (previous, exclusions = '') => `
   SELECT c.id, c.email, c.first_name, c.consent_at,
     (SELECT json_extract(e.details_json,'$.interest') FROM crm_events e
        WHERE e.contact_id=c.id AND e.source='free_guide_popup' ORDER BY e.created_at DESC LIMIT 1) AS interest
@@ -82,6 +145,7 @@ const dueSql = (previous) => `
     AND NOT EXISTS (SELECT 1 FROM suppressions s WHERE s.email=c.email)
     AND NOT EXISTS (SELECT 1 FROM email_log l WHERE l.contact_id=c.id AND l.template=? AND l.status='sent')
     AND (SELECT COUNT(*) FROM email_log l WHERE l.contact_id=c.id AND l.template=? AND l.status='failed')<${MAX_FAILED_ATTEMPTS}
+    ${exclusions}
     ${previous}
   ORDER BY c.consent_at LIMIT ${BATCH}`;
 
@@ -91,10 +155,17 @@ export async function runSequence(env, now = new Date(), fetchImpl = fetch) {
   const since = new Date(env.SEQUENCE_SINCE).toISOString();
   const allow = String(env.SEQUENCE_TEST_ALLOWLIST || '').toLowerCase().split(',').map(item => item.trim()).filter(Boolean);
   const totals = { state, sent: 0, failed: 0, skipped: 0 };
+  const ex = await memberExclusions(env.DB, now.toISOString());
+  const dueFor = (previous) => dueSql(previous, ex.sql);
+  const argsFor = (template, cutoff) => [since, template, template, ...ex.args, cutoff];
   const steps = [
-    { template: 'welcome_2', sql: dueSql('AND c.consent_at<=?'), args: [since, 'welcome_2', 'welcome_2', new Date(now - 2 * DAY).toISOString()] },
-    { template: 'welcome_3', sql: dueSql(`AND EXISTS (SELECT 1 FROM email_log p WHERE p.contact_id=c.id AND p.template='welcome_2' AND p.status='sent' AND p.created_at<=?)`),
-      args: [since, 'welcome_3', 'welcome_3', new Date(now - 3 * DAY).toISOString()] },
+    { template: 'welcome_2', sql: dueFor('AND c.consent_at<=?'), args: argsFor('welcome_2', new Date(now - 2 * DAY).toISOString()) },
+    { template: 'welcome_3', sql: dueFor(`AND EXISTS (SELECT 1 FROM email_log p WHERE p.contact_id=c.id AND p.template='welcome_2' AND p.status='sent' AND p.created_at<=?)`),
+      args: argsFor('welcome_3', new Date(now - 3 * DAY).toISOString()) },
+    { template: 'welcome_4', sql: dueFor(`AND EXISTS (SELECT 1 FROM email_log p WHERE p.contact_id=c.id AND p.template='welcome_3' AND p.status='sent' AND p.created_at<=?)`),
+      args: argsFor('welcome_4', new Date(now - 3 * DAY).toISOString()) },
+    { template: 'welcome_5', sql: dueFor(`AND EXISTS (SELECT 1 FROM email_log p WHERE p.contact_id=c.id AND p.template='welcome_4' AND p.status='sent' AND p.created_at<=?)`),
+      args: argsFor('welcome_5', new Date(now - 4 * DAY).toISOString()) },
   ];
   for (const step of steps) {
     const { results } = await env.DB.prepare(step.sql).bind(...step.args).all();

@@ -422,7 +422,26 @@ test('welcome sequence sends approved copy only to consented, unsuppressed conta
   const third = sent[sent.length - 1];
   assert.equal(third.to[0], 'ai@example.com'); assert.equal(third.subject, 'Build with others, not alone');
   assert.match(third.html, /selfany\.com\/thedwn/); assert.match(third.html, /not a promise of any result/);
-  // The sequence ends: no email 4, no repeats.
+  // Email 4 (a free guide for the interest) is due 3 days after email 3, and not before.
+  assert.equal((await runSequence(env, new Date('2026-11-17T13:00:00Z'), fetchStub)).sent, 0);
+  const day8 = new Date('2026-11-18T13:00:00Z');
+  assert.equal((await runSequence(env, day8, fetchStub)).sent, 1);
+  const fourth = sent[sent.length - 1];
+  assert.equal(fourth.to[0], 'ai@example.com'); assert.equal(fourth.subject, 'A free guide picked for your interest');
+  assert.match(fourth.html, /ai-training-job-scams/); assert.match(fourth.html, /#unsubscribe/);
+  assert.doesNotMatch(fourth.html + fourth.text, /\$|price of|guaranteed income/i);
+  // Email 5 (invitation to DWN) is due 4 days after email 4.
+  assert.equal((await runSequence(env, new Date('2026-11-21T13:00:00Z'), fetchStub)).sent, 0);
+  const day12 = new Date('2026-11-22T13:00:00Z');
+  assert.equal((await runSequence(env, day12, fetchStub)).sent, 1);
+  const fifth = sent[sent.length - 1];
+  assert.equal(fifth.subject, 'Want to talk it through?');
+  assert.match(fifth.html, /AI skills/); assert.match(fifth.html, /oneononewithdrhauwa/); assert.match(fifth.html, /selfany\.com\/thedwn/); assert.match(fifth.html, /not a promise of any result/);
+  assert.match(fifth.html, /price at checkout/); assert.doesNotMatch(fifth.html + fifth.text, /\$\d/);
+  const community = renderWelcome('welcome_5', { firstName: 'Z', interest: 'DWN Membership', postalAddress: 'Addr' });
+  assert.equal(community.subject, 'Is the community right for you?'); assert.match(community.html, /selfany\.com\/thedwn/);
+  assert.match(fifth.html, /1 Main St, City, ON A1A 1A1/); assert.match(fifth.html, /#unsubscribe/);
+  // The sequence ends: no email 6, no repeats.
   assert.equal((await runSequence(env, new Date('2026-12-30T00:00:00Z'), fetchStub)).sent, 0);
   sqlite.close();
 });
@@ -456,4 +475,26 @@ test('welcome emails escape names and the cron endpoint rejects wrong secrets', 
   const { onRequestPost: cron } = await import('../functions/api/cron/sequence.js');
   const call = secret => cron({ request: new Request('https://drhauwaphd.ca/api/cron/sequence', { method: 'POST', headers: secret ? { 'X-Cron-Secret': secret } : {} }), env: { CRON_SECRET: 'right', DB: {} } });
   assert.equal((await call('')).status, 403); assert.equal((await call('wrong')).status, 403);
+});
+
+test('people who already joined DWN get no more sales emails, and others still do', async () => {
+  const { sqlite, db } = database();
+  sqlite.exec(readFileSync(new URL('../migrations/0007_community.sql', import.meta.url), 'utf8'));
+  for (const email of ['member@example.com', 'expired@example.com', 'lead@example.com'])
+    await saveLead(db, cleanLead({ email, firstName: 'M', source: 'free_guide_popup', requestId: crypto.randomUUID(), interest: 'AI', marketingConsent: true }));
+  sqlite.prepare("UPDATE contacts SET consent_at='2026-11-10T12:00:00.000Z'").run();
+  const addMember = (email, status, expires) => {
+    const id = crypto.randomUUID();
+    sqlite.prepare("INSERT INTO community_users(id,email,display_name,verified_at) VALUES(?,?,?,?)").run(id, email, 'M', '2026-11-01T00:00:00Z');
+    sqlite.prepare(`INSERT INTO community_memberships(id,user_id,payment_reference,period_months,starts_at,expires_at,status,verified_by,verified_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`).run(crypto.randomUUID(), id, `ref-${email}`, 1, '2026-11-01T00:00:00Z', expires, status, 'a@b.co', '2026-11-01T00:00:00Z');
+  };
+  addMember('member@example.com', 'active', '2027-12-01T00:00:00Z');
+  addMember('expired@example.com', 'revoked', '2027-12-01T00:00:00Z');
+  const to = [];
+  const stub = async (url, init) => { to.push(JSON.parse(init.body).to[0]); return Response.json({ id: 'x' }); };
+  const env = { DB: db, SEQUENCE_ENABLED: 'true', EMAIL_SENDING_ENABLED: 'true', RESEND_API_KEY: 'k', EMAIL_POSTAL_ADDRESS: 'Addr', SEQUENCE_SINCE: '2026-11-01T00:00:00Z' };
+  await runSequence(env, new Date('2026-11-13T00:00:00Z'), stub);
+  assert.deepEqual(to.sort(), ['expired@example.com', 'lead@example.com']);
+  sqlite.close();
 });

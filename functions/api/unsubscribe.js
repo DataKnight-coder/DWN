@@ -1,6 +1,7 @@
 import { json, limitRequest } from '../../server/crm.mjs';
+import { suppressInHighLevel } from '../../server/highlevel.mjs';
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost({ request, env, waitUntil }) {
   if (!env.DB || !env.RATE_LIMIT_SALT || !env.TURNSTILE_SECRET)
     return json({ error: 'Unsubscribe is temporarily unavailable.' }, 503);
   const url = new URL(request.url);
@@ -30,5 +31,8 @@ export async function onRequestPost({ request, env }) {
     env.DB.prepare('UPDATE contacts SET marketing_consent=0,updated_at=? WHERE email=?')
       .bind(new Date().toISOString(),email),
   ]);
+  // Keep HighLevel in step (off unless configured; never blocks the unsubscribe).
+  const syncing = suppressInHighLevel(env, email);
+  if (typeof waitUntil === 'function') waitUntil(syncing);
   return json({ ok: true });
 }
