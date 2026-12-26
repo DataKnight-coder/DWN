@@ -49,3 +49,13 @@ test('names are escaped and links survive', () => {
   const m = renderBroadcast({ subject: 'S', heading: 'H', paragraphs_json: '["a\\nb"]', cta_label: 'Join', cta_url: 'https://x.test/?a=1&b=2', reason: 'R' }, '<b>x', 'Addr');
   assert.ok(m.html.includes('Hi &lt;b&gt;x,') && m.html.includes('a<br>b') && m.html.includes('?a=1&amp;b=2')); assert.ok(m.text.includes('?a=1&b=2'));
 });
+test('uses the whole daily allowance, most certain attendees first, and finishes after an upgrade', async () => {
+  const { sqlite, env, tally } = setup(108); const calls = []; let left = 95;
+  sqlite.exec("UPDATE broadcast_recipients SET priority=2 WHERE email<'p027'");
+  const capped = async (u, o) => { const n = JSON.parse(o.body).length; if (n > left) return new Response('{"name":"daily_quota_exceeded"}', { status: 429 }); left -= n; return ok(calls)(u, o); };
+  for (const m of ['00', '10', '20', '30', '40', '50']) await runBroadcasts(env, new Date(`2026-12-26T18:${m}:00Z`), capped, noWait);
+  assert.equal(calls.length, 95); assert.deepEqual(tally(), { pending: 13, sent: 95 });
+  assert.equal(calls.slice(0, 80).filter(e => e < 'p027').length, 0);
+  left = 1000; await runBroadcasts(env, new Date('2026-12-26T19:00:00Z'), capped, noWait);
+  assert.equal(new Set(calls).size, 108); assert.equal(calls.length, 108);
+});

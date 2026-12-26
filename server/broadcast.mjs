@@ -6,7 +6,7 @@ const FROM_DEFAULT = 'Dr. Hauwa | Diaspora Wealth Network <hello@mail.drhauwaphd
 const REPLY_TO_DEFAULT = 'hello@drhauwaphd.ca';
 const UNSUBSCRIBE_URL = 'https://drhauwaphd.ca/#unsubscribe';
 const BATCH = 20;
-const MAX_BATCHES = 6;
+const MAX_BATCHES = 9;
 const MAX_ATTEMPTS = 5;
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -41,7 +41,7 @@ export async function runBroadcasts(env, now = new Date(), fetchImpl = fetch, pa
   const db = env.DB, at = now.toISOString();
   const { results: due } = await db.prepare(`SELECT * FROM broadcasts b WHERE status='ready' AND send_at<=? AND expires_at>?
     AND EXISTS (SELECT 1 FROM broadcast_recipients r WHERE r.broadcast_id=b.id AND r.status='pending') ORDER BY send_at`).bind(at, at).all();
-  let batches = 0;
+  let batches = 0, size = BATCH;
   for (const b of due || []) {
     await db.prepare(`UPDATE broadcast_recipients SET status='suppressed' WHERE broadcast_id=? AND status='pending'
       AND email IN (SELECT lower(email) FROM suppressions)`).bind(b.id).run();
@@ -50,16 +50,16 @@ export async function runBroadcasts(env, now = new Date(), fetchImpl = fetch, pa
       batches++;
       const { results: people } = await db.prepare(`UPDATE broadcast_recipients SET status='sending',attempts=attempts+1
         WHERE broadcast_id=?1 AND email IN (SELECT email FROM broadcast_recipients WHERE broadcast_id=?1 AND status='pending'
-        ORDER BY priority,email LIMIT ${BATCH}) RETURNING email,first_name,attempts`).bind(b.id).all();
+        ORDER BY priority,email LIMIT ${size}) RETURNING email,first_name,attempts`).bind(b.id).all();
       if (!people?.length) break;
       people.sort((x, y) => (x.email < y.email ? -1 : 1));
       // One statement per batch: the free plan caps D1 queries per run.
-      const finish = (status, info, ids = []) => {
+      const finish = (status, info, ids = [], refund = 0) => {
         const rows = JSON.stringify(people.map((p, i) => ({ e: p.email, id: ids[i] || null })));
-        return db.prepare(`UPDATE broadcast_recipients SET status=CASE WHEN ?1='pending' AND attempts>=${MAX_ATTEMPTS} THEN 'failed' ELSE ?1 END,
+        return db.prepare(`UPDATE broadcast_recipients SET status=CASE WHEN ?1='pending' AND attempts-?6>=${MAX_ATTEMPTS} THEN 'failed' ELSE ?1 END,attempts=attempts-?6,
           error=?2,sent_at=?3,provider_id=(SELECT json_extract(j.value,'$.id') FROM json_each(?4) j WHERE json_extract(j.value,'$.e')=email)
           WHERE broadcast_id=?5 AND email IN (SELECT json_extract(value,'$.e') FROM json_each(?4))`)
-          .bind(status, info, status === 'sent' ? at : null, rows, b.id).run();
+          .bind(status, info, status === 'sent' ? at : null, rows, b.id, refund).run();
       };
       let response, result;
       try {
@@ -85,9 +85,12 @@ export async function runBroadcasts(env, now = new Date(), fetchImpl = fetch, pa
         await finish('sent', null, (result.data || []).map(x => x.id));
         totals.sent += people.length;
       } else {
-        await finish('pending', info);
-        totals.failed += people.length;
-        break;
+        // Over a limit: nobody in the batch was sent. Try fewer people to use what is left of the day's
+        // allowance; anyone remaining stays queued (without losing an attempt) for the next run.
+        const limited = response.status === 429;
+        await finish('pending', info, [], limited ? 1 : 0);
+        size = Math.floor(size / 2);
+        if (!limited || !size) { totals.failed += people.length; return totals; }
       }
     }
   }
